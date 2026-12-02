@@ -2,13 +2,13 @@ name: Build Windows EXE
 
 on:
   push:
-    branches:
-      - main
+    branches: [ main ]
   workflow_dispatch:
 
 jobs:
   build-windows:
     runs-on: windows-latest
+
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -16,19 +16,23 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: '20'
 
-      - name: Install dependencies
-        run: npm install --legacy-peer-deps
-
-      - name: Install Electron tooling
-        run: npm install --no-save electron electron-builder
+      - name: Clean lockfile & install dependencies
+        shell: pwsh
+        run: |
+          if (Test-Path package-lock.json) { Remove-Item package-lock.json -Force }
+          if (Test-Path bun.lock) { Remove-Item bun.lock -Force }
+          if (Test-Path node_modules) { Remove-Item node_modules -Recurse -Force }
+          npm install --no-package-lock --include=optional
+          npm install @rollup/rollup-win32-x64-msvc --no-save --no-package-lock
 
       - name: Build Windows installer & portable EXE
-        run: npm run build && npx electron-builder --win nsis portable --publish never
+        shell: pwsh
+        run: npm run electron:build:win
 
       - name: Upload Windows EXE artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: AlKarrar-Windows-EXE
+          name: Al-Karrar-Windows-App
           path: release/*.exe
