@@ -1,0 +1,35 @@
+appId: com.alkarrar.installments
+productName: Al-Karrar Installments
+directories:
+  output: release
+files:
+  - dist/**/*
+  - electron/**/*
+  - public/icon.png
+  - public/favicon.png
+  - public/initial_snapshot.json
+  - package.json
+extraResources:
+  - from: public
+    to: public
+    filter:
+      - '**/*'
+  - from: dist
+    to: dist
+    filter:
+      - '**/*'
+win:
+  target:
+    - target: nsis
+      arch:
+        - x64
+    - target: portable
+      arch:
+        - x64
+  icon: public/icon.png
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
