@@ -2,7 +2,6 @@ import dotenv from "dotenv";
 dotenv.config({ override: true });
 import express from "express";
 import path from "path";
-import { createServer as createViteServer } from "vite";
 import { fileDb } from "./src/db/fileDb.ts";
 import { executePg, executePgStrict, hasPgEnvConfigured, isConnectionLevelError, isPgConfigured, probePgConnection } from "./src/db/dbExecutor.ts";
 import { initializeDatabaseSchema } from "./src/db/init.ts";
@@ -1839,6 +1838,7 @@ async function startServer() {
       req.path === "/api/health" ||
       req.path.startsWith("/api/upstream/") ||
       req.path.startsWith("/api/push/") ||
+      req.path.startsWith("/api/windows/") ||
       req.path.startsWith("/api/seed")
     ) {
       return next();
@@ -10642,8 +10642,57 @@ async function startServer() {
     }
   });
 
+  // Windows Standalone EXE Installer Info & Download
+  const resolveWindowsExeFile = () => {
+    try {
+      const releaseDir = path.join(process.cwd(), "release");
+      if (!fs.existsSync(releaseDir)) return null;
+      const entries = fs.readdirSync(releaseDir).filter((name) => {
+        if (!name.toLowerCase().endsWith(".exe")) return false;
+        const full = path.join(releaseDir, name);
+        try {
+          const st = fs.statSync(full);
+          // Only serve real packaged executables (> 10MB)
+          return st.isFile() && st.size > 10 * 1024 * 1024;
+        } catch {
+          return false;
+        }
+      });
+      if (entries.length === 0) return null;
+      // Prefer Setup installer if present, else Portable EXE
+      const preferred =
+        entries.find((n) => n.toLowerCase().includes("setup")) || entries[0];
+      const filePath = path.join(releaseDir, preferred);
+      const stat = fs.statSync(filePath);
+      return { fileName: preferred, filePath, sizeBytes: stat.size };
+    } catch {
+      return null;
+    }
+  };
+
+  app.get("/api/windows/info", (_req, res) => {
+    const exe = resolveWindowsExeFile();
+    if (!exe) {
+      return res.json({ available: false });
+    }
+    res.json({
+      available: true,
+      fileName: exe.fileName,
+      sizeBytes: exe.sizeBytes,
+    });
+  });
+
+  app.get("/api/windows/download", (_req, res) => {
+    const exe = resolveWindowsExeFile();
+    if (!exe) {
+      return res.status(404).json({ error: "Windows package not built yet" });
+    }
+    res.download(exe.filePath, exe.fileName);
+  });
+
   // Vite middleware for development
   if (process.env.NODE_ENV !== "production") {
+    const { createServer: createViteServer } = await import("vite");
     const vite = await createViteServer({
       server: { middlewareMode: true, hmr: false },
       appType: "spa",

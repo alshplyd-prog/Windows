@@ -24,11 +24,8 @@ jobs:
       - name: Install Electron tooling
         run: npm install --no-save electron electron-builder
 
-      - name: Build web & server bundles
-        run: npm run build
-
       - name: Build Windows installer & portable EXE
-        run: npx electron-builder --win --publish never
+        run: npm run build && npx electron-builder --win nsis portable --publish never
 
       - name: Upload Windows EXE artifacts
         uses: actions/upload-artifact@v4

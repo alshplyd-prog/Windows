@@ -74,7 +74,10 @@ function resolveAppPaths() {
 
   const distDir = firstExisting(candidates('dist'), path.join(appPath, 'dist'));
   const publicDir = firstExisting(candidates('public'), path.join(appPath, 'public'));
-  const serverScript = path.join(distDir, 'server.cjs');
+  const serverElectronScript = path.join(distDir, 'server-electron.cjs');
+  const serverScript = fs.existsSync(serverElectronScript)
+    ? serverElectronScript
+    : path.join(distDir, 'server.cjs');
   const iconPath = firstExisting(
     [
       path.join(publicDir, 'icon.png'),

@@ -3,12 +3,9 @@ productName: Al-Karrar Installments
 directories:
   output: release
 files:
-  - dist/**/*
   - electron/**/*
-  - public/icon.png
-  - public/favicon.png
-  - public/initial_snapshot.json
   - package.json
+  - '!node_modules/**'
 extraResources:
   - from: public
     to: public
@@ -18,11 +15,9 @@ extraResources:
     to: dist
     filter:
       - '**/*'
+      - '!**/*.map'
 win:
   target:
-    - target: nsis
-      arch:
-        - x64
     - target: portable
       arch:
         - x64
