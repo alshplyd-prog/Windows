@@ -14,7 +14,19 @@
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit",
     "electron:build:server": "esbuild server.ts --bundle --platform=node --format=cjs --external:vite --external:pg-native --external:fsevents --external:lightningcss --external:esbuild --outfile=dist/server-electron.cjs",
-    "electron:build:win": "npm run build && npx electron-builder --win --publish never"
+    "electron:build:win": "npm run build && npx electron-builder --win --publish never",
+    "dist:win": "npm run electron:build:win"
+  },
+  "build": {
+    "appId": "com.alkarrar.windows",
+    "productName": "Al-Karrar Installments",
+    "win": {
+      "target": ["nsis", "portable"],
+      "arch": ["x64"]
+    },
+    "directories": {
+      "output": "release"
+    }
   },
   "dependencies": {
     "@capacitor/android": "^8.4.2",
