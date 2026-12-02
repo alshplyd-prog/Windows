@@ -17,17 +17,6 @@
     "electron:build:win": "npm run build && npx electron-builder --win --publish never",
     "dist:win": "npm run electron:build:win"
   },
-  "build": {
-    "appId": "com.alkarrar.windows",
-    "productName": "Al-Karrar Installments",
-    "win": {
-      "target": ["nsis", "portable"],
-      "arch": ["x64"]
-    },
-    "directories": {
-      "output": "release"
-    }
-  },
   "dependencies": {
     "@capacitor/android": "^8.4.2",
     "@capacitor/app": "^8.1.1",
