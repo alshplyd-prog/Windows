@@ -107,33 +107,33 @@ export const ContractCard: React.FC<ContractCardProps> = ({
   return (
     <div
       onClick={() => onSelect?.(contract)}
-      className={`group transition-colors cursor-pointer dir-rtl relative border-b border-slate-800 ${
+      className={`group transition-colors cursor-pointer dir-rtl relative border-b border-slate-200 ${
         contract.status === 'completed' || contract.remainingBalance <= 0
-          ? 'bg-emerald-950/20 hover:bg-emerald-950/35'
-          : 'bg-slate-900 hover:bg-slate-800/70'
+          ? 'bg-emerald-50/70 hover:bg-emerald-50'
+          : 'bg-white hover:bg-slate-50/90'
       }`}
     >
       {/* Desktop / Tablet Table Row Layout (md and up) */}
-      <div className="hidden md:grid md:grid-cols-[2.75rem_minmax(7rem,1.4fr)_minmax(5rem,0.95fr)_5.25rem_5.75rem_5.75rem_5.75rem_6.5rem_minmax(7.5rem,1.15fr)] items-center gap-1.5 px-2.5 py-2.5">
+      <div className="hidden md:grid md:grid-cols-[5.5rem_minmax(7rem,1.4fr)_minmax(5rem,0.95fr)_5.25rem_5.75rem_5.75rem_5.75rem_6.5rem_minmax(7.5rem,1.15fr)] items-center gap-2.5 px-2.5 py-2.5">
         {/* Col 1: Checkbox, Index & Record Number */}
-        <div className="flex items-center gap-1 min-w-0" onClick={(e) => e.stopPropagation()}>
+        <div className="flex items-center gap-1.5 min-w-0 border-l border-slate-200 pl-2" onClick={(e) => e.stopPropagation()}>
           {onToggleSelect && (
             <input
               type="checkbox"
               checked={Boolean(isSelected)}
               onChange={() => onToggleSelect(contract)}
-              className="w-4 h-4 rounded border-slate-500 text-teal-600 focus:ring-teal-500 cursor-pointer shrink-0"
+              className="w-4 h-4 rounded border-slate-400 text-teal-600 focus:ring-teal-500 cursor-pointer shrink-0"
               title={isAr ? 'تحديد العقد' : 'Select contract'}
             />
           )}
           {index != null && (
-            <span className="text-[11px] font-black text-slate-400 dark:text-slate-500 font-mono w-5 text-center shrink-0">
+            <span className="text-[11px] font-black text-slate-600 font-mono min-w-[1.25rem] text-center shrink-0">
               {index}
             </span>
           )}
           {contract.recordNumber != null && contract.recordNumber > 0 ? (
             <span
-              className="text-[10px] font-extrabold px-1 py-0.5 rounded-md bg-slate-100 dark:bg-slate-700/80 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-600 font-mono dir-ltr leading-none truncate"
+              className="text-[10px] font-extrabold px-1.5 py-0.5 rounded-md bg-slate-100 text-slate-700 border border-slate-300 font-mono dir-ltr leading-none shrink-0"
               title={isAr ? `رقم السجل: ${contract.recordNumber}` : `Record #${contract.recordNumber}`}
             >
               #{contract.recordNumber}
@@ -142,28 +142,28 @@ export const ContractCard: React.FC<ContractCardProps> = ({
         </div>
 
         {/* Col 2: Customer Name, List & Address */}
-        <div className="min-w-0 space-y-0.5">
+        <div className="min-w-0 space-y-0.5 pr-2">
           <div className="flex items-center gap-1.5 flex-wrap min-w-0">
-            <h3 className="text-xs sm:text-[13px] font-black text-slate-900 dark:text-slate-100 truncate">
+            <h3 className="text-sm font-black text-slate-950 truncate">
               {contract.customerName}
             </h3>
-            <span className="text-[10px] font-extrabold px-1.5 py-0.5 rounded-md bg-teal-50 dark:bg-teal-950/80 text-teal-700 dark:text-teal-300 border border-teal-200/80 dark:border-teal-800 truncate max-w-[110px]">
+            <span className="text-[11px] font-extrabold px-2 py-0.5 rounded-md bg-teal-50 text-teal-800 border border-teal-200 truncate max-w-[120px]">
               {contract.listName || (isAr ? 'عقد عام' : 'General')}
             </span>
             {contract.status === 'completed' && (
-              <span className="text-[10px] font-extrabold px-1.5 py-0.5 rounded-md bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300 shrink-0">
+              <span className="text-[11px] font-extrabold px-2 py-0.5 rounded-md bg-emerald-100 text-emerald-900 shrink-0">
                 {isAr ? 'مكتمل' : 'Done'}
               </span>
             )}
             {distanceMeters != null && Number.isFinite(distanceMeters) && (
-              <span className="inline-flex items-center gap-0.5 text-[10px] font-extrabold px-1.5 py-0.5 rounded-md bg-emerald-50 dark:bg-emerald-950/70 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 shrink-0">
-                <MapPin className="w-2.5 h-2.5" />
+              <span className="inline-flex items-center gap-0.5 text-[11px] font-extrabold px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-800 border border-emerald-200 shrink-0">
+                <MapPin className="w-3 h-3" />
                 <span>{formatDistanceLabel(distanceMeters, isAr)}</span>
               </span>
             )}
           </div>
           {contract.customerAddress && (
-            <div className="text-[10px] text-slate-500 dark:text-slate-400 truncate font-semibold">
+            <div className="text-xs text-slate-700 truncate font-bold">
               {contract.customerAddress}
             </div>
           )}
@@ -171,49 +171,43 @@ export const ContractCard: React.FC<ContractCardProps> = ({
 
         {/* Col 3: Item Name (Separated from Installment) */}
         <div className="min-w-0">
-          <div className="text-[11px] font-extrabold text-slate-800 dark:text-slate-200 truncate" title={contract.itemName}>
+          <div className="text-xs font-black text-slate-950 truncate" title={contract.itemName}>
             {contract.itemName || (isAr ? 'غير محدد' : '—')}
           </div>
         </div>
 
         {/* Col 4: Installment (القسط) */}
         <div className="min-w-0">
-          <div className="text-xs font-black text-sky-700 dark:text-sky-300 tabular-nums truncate">
+          <div className="text-sm font-black text-slate-950 tabular-nums truncate">
             {formatMoney(contract.dailyInstallment)}
           </div>
         </div>
 
         {/* Col 5: Total Paid (الواصل) */}
         <div className="min-w-0">
-          <div className="text-xs font-black text-emerald-700 dark:text-emerald-300 tabular-nums truncate">
+          <div className="text-sm font-black text-slate-950 tabular-nums truncate">
             {formatMoney(totalReceived)}
           </div>
         </div>
 
         {/* Col 6: Sale Price (سعر البيع) */}
         <div className="min-w-0">
-          <div className="text-xs font-black text-indigo-700 dark:text-indigo-300 tabular-nums truncate">
+          <div className="text-sm font-black text-slate-950 tabular-nums truncate">
             {formatMoney(contract.totalPrice)}
           </div>
         </div>
 
         {/* Col 7: Remaining Balance (الباقي + Excess Alert) */}
         <div className="min-w-0 space-y-1">
-          <div
-            className={`text-xs font-black tabular-nums truncate ${
-              contract.remainingBalance <= 0 || contract.status === 'completed'
-                ? 'text-emerald-600 dark:text-emerald-400'
-                : 'text-rose-700 dark:text-rose-300'
-            }`}
-          >
+          <div className="text-sm font-black text-slate-950 tabular-nums truncate">
             {contract.remainingBalance <= 0 || contract.status === 'completed'
               ? (isAr ? '0 د.ع' : '0 IQD')
               : formatMoney(contract.remainingBalance)}
           </div>
           {cardExcessAmount > 0 && (
             <div className="flex items-center gap-1 flex-wrap">
-              <span className="inline-flex items-center gap-0.5 text-[9px] font-extrabold px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-950/70 text-amber-800 dark:text-amber-200 border border-amber-200 dark:border-amber-800">
-                <ShieldAlert className="w-2.5 h-2.5 shrink-0" />
+              <span className="inline-flex items-center gap-0.5 text-[10px] font-extrabold px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 border border-amber-300">
+                <ShieldAlert className="w-3 h-3 shrink-0" />
                 <span>{isAr ? `فائض ${formatMoney(cardExcessAmount)}` : `Excess ${formatMoney(cardExcessAmount)}`}</span>
               </span>
               {onSettleExcess && (isAdmin || currentRep?.role === 'supervisor') && (
@@ -223,9 +217,9 @@ export const ContractCard: React.FC<ContractCardProps> = ({
                     e.stopPropagation();
                     onSettleExcess(contract.id, contract.customerName);
                   }}
-                  className="px-1.5 py-0.5 rounded bg-emerald-600 hover:bg-emerald-700 text-white text-[9px] font-black cursor-pointer inline-flex items-center gap-0.5"
+                  className="h-6 px-2 rounded bg-emerald-600 hover:bg-emerald-700 text-white text-[10px] font-black cursor-pointer inline-flex items-center gap-0.5"
                 >
-                  <Zap className="w-2.5 h-2.5 fill-current" />
+                  <Zap className="w-3 h-3 fill-current" />
                   <span>{isAr ? 'تسوية' : 'Settle'}</span>
                 </button>
               )}
@@ -238,19 +232,19 @@ export const ContractCard: React.FC<ContractCardProps> = ({
           {contract.customerPhone ? (
             <a
               href={`tel:${contract.customerPhone}`}
-              className="text-[11px] font-bold text-blue-600 dark:text-blue-400 hover:underline dir-ltr block truncate"
+              className="text-xs font-black text-slate-950 hover:underline dir-ltr block truncate"
               title={contract.customerPhone}
             >
               {contract.customerPhone}
             </a>
           ) : (
-            <span className="text-[11px] text-slate-400">—</span>
+            <span className="text-xs text-slate-400">—</span>
           )}
         </div>
 
         {/* Col 9: Row Actions */}
         <div
-          className="flex items-center justify-end gap-1 flex-wrap"
+          className="flex items-center justify-end gap-1.5 flex-wrap"
           onClick={(e) => e.stopPropagation()}
         >
           {contract.remainingBalance <= 0 || contract.status === 'completed' ? (
@@ -258,14 +252,14 @@ export const ContractCard: React.FC<ContractCardProps> = ({
               <button
                 type="button"
                 onClick={(e) => onDelete(e, contract)}
-                className="px-2 py-1 rounded-lg bg-rose-600 hover:bg-rose-700 active:scale-95 text-white font-black text-[11px] shadow-2xs transition-all cursor-pointer flex items-center gap-1 shrink-0"
+                className="h-8 px-3 rounded-lg bg-rose-600 hover:bg-rose-700 active:scale-95 text-white font-black text-xs shadow-2xs transition-all cursor-pointer inline-flex items-center justify-center gap-1.5 shrink-0"
                 title={isAr ? 'حذف الزبون المكتمل' : 'Delete Completed'}
               >
-                <Trash2 className="w-3 h-3" />
+                <Trash2 className="w-3.5 h-3.5" />
                 <span>{isAr ? 'حذف' : 'Delete'}</span>
               </button>
             ) : (
-              <span className="px-2 py-1 rounded-lg bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300 font-black text-[10px]">
+              <span className="h-8 px-3 rounded-lg bg-emerald-100 text-emerald-900 font-black text-xs inline-flex items-center justify-center shrink-0">
                 {isAr ? 'مكتمل' : 'Paid'}
               </span>
             )
@@ -273,7 +267,7 @@ export const ContractCard: React.FC<ContractCardProps> = ({
             <button
               type="button"
               onClick={(e) => onPay(e, contract)}
-              className="px-2 py-1 rounded-lg bg-blue-600 hover:bg-blue-700 active:scale-95 text-white font-black text-[11px] shadow-2xs transition-all cursor-pointer shrink-0"
+              className="h-8 px-3 rounded-lg bg-blue-600 hover:bg-blue-700 active:scale-95 text-white font-black text-xs shadow-2xs transition-all cursor-pointer inline-flex items-center justify-center shrink-0"
             >
               {isAr ? 'تسديد' : 'Pay'}
             </button>
@@ -281,7 +275,7 @@ export const ContractCard: React.FC<ContractCardProps> = ({
           <button
             type="button"
             onClick={(e) => onViewPayments(e, contract)}
-            className="px-2 py-1 rounded-lg bg-sky-600 hover:bg-sky-700 active:scale-95 text-white font-black text-[11px] shadow-2xs transition-all cursor-pointer shrink-0"
+            className="h-8 px-3 rounded-lg bg-sky-600 hover:bg-sky-700 active:scale-95 text-white font-black text-xs shadow-2xs transition-all cursor-pointer inline-flex items-center justify-center shrink-0"
           >
             {isAr ? 'التسديدات' : 'Payments'}
           </button>
@@ -289,10 +283,10 @@ export const ContractCard: React.FC<ContractCardProps> = ({
             <button
               type="button"
               onClick={(e) => onDelete(e, contract)}
-              className="p-1.5 rounded-lg hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-950/40 text-slate-400 dark:text-slate-500 transition-colors cursor-pointer shrink-0"
+              className="h-8 w-8 rounded-lg hover:bg-rose-50 hover:text-rose-600 text-slate-500 transition-colors cursor-pointer inline-flex items-center justify-center shrink-0"
               title={isAr ? 'حذف الزبون / العقد' : 'Delete Customer'}
             >
-              <Trash2 className="w-3.5 h-3.5" />
+              <Trash2 className="w-4 h-4" />
             </button>
           )}
           {(onEdit || onDelete || extraActions.length > 0) && (
@@ -310,24 +304,24 @@ export const ContractCard: React.FC<ContractCardProps> = ({
       <div className="md:hidden px-2.5 py-2.5 space-y-1.5">
         {/* Line 1: Index + Name + List + Phone */}
         <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-1.5 min-w-0 flex-1" onClick={(e) => e.stopPropagation()}>
+          <div className="flex items-center gap-2.5 min-w-0 flex-1" onClick={(e) => e.stopPropagation()}>
             {onToggleSelect && (
               <input
                 type="checkbox"
                 checked={Boolean(isSelected)}
                 onChange={() => onToggleSelect(contract)}
-                className="w-4 h-4 rounded border-slate-500 text-teal-600 focus:ring-teal-500 cursor-pointer shrink-0"
+                className="w-4 h-4 rounded border-slate-400 text-teal-600 focus:ring-teal-500 cursor-pointer shrink-0"
               />
             )}
             {index != null && (
-              <span className="text-[10px] font-black text-slate-400 font-mono shrink-0">
+              <span className="text-[11px] font-black text-slate-600 font-mono shrink-0 ml-1">
                 {index}.
               </span>
             )}
-            <h3 className="text-xs font-black text-slate-900 dark:text-slate-100 truncate">
+            <h3 className="text-xs font-black text-slate-900 truncate">
               {contract.customerName}
             </h3>
-            <span className="text-[9.5px] font-extrabold px-1.5 py-0.5 rounded bg-teal-50 dark:bg-teal-950/80 text-teal-700 dark:text-teal-300 border border-teal-200/80 dark:border-teal-800 truncate max-w-[90px] shrink-0">
+            <span className="text-[9.5px] font-extrabold px-1.5 py-0.5 rounded bg-teal-50 text-teal-700 border border-teal-200/80 truncate max-w-[90px] shrink-0">
               {contract.listName || (isAr ? 'عام' : 'General')}
             </span>
           </div>
@@ -382,11 +376,11 @@ export const ContractCard: React.FC<ContractCardProps> = ({
           </div>
         </div>
 
-        <div className="flex items-center justify-between gap-2 px-2 py-1 rounded-lg bg-slate-800/80 border border-slate-700/80 text-[10px] font-bold">
-          <span className="text-sky-300">
+        <div className="flex items-center justify-between gap-2 px-2 py-1 rounded-lg bg-slate-50 border border-slate-200 text-[10px] font-bold">
+          <span className="text-sky-700">
             {isAr ? 'القسط:' : 'Daily:'} {formatMoney(contract.dailyInstallment)}
           </span>
-          <span className="text-indigo-300">
+          <span className="text-indigo-700">
             {isAr ? 'سعر البيع:' : 'Sale:'} {formatMoney(contract.totalPrice)}
           </span>
         </div>
@@ -466,7 +460,7 @@ export const ContractCard: React.FC<ContractCardProps> = ({
           }}
         >
           <div
-            className="bg-slate-900 border border-slate-700 rounded-2xl w-full max-w-sm p-5 shadow-2xl space-y-4 dir-rtl text-right animate-scaleUp"
+            className="bg-white border border-slate-200 rounded-2xl w-full max-w-sm p-5 shadow-2xl space-y-4 dir-rtl text-right animate-scaleUp"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between pb-3 border-b border-slate-100 dark:border-slate-700/60">

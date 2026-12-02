@@ -123,19 +123,44 @@ html.is-document-route input[type="date"] {
   padding: 0 !important;
 }
 
-/* Custom Customer Leaflet Pin & Tooltip styling */
-.custom-customer-pin {
-  background: transparent !important;
-  border: none !important;
-  overflow: visible !important;
+@media print {
+  @page {
+    size: A4 portrait;
+    margin: 10mm;
+  }
+  body, html {
+    background-color: #ffffff !important;
+    color: #000000 !important;
+    font-size: 13pt !important;
+  }
+  aside, nav, .print\:hidden, button:not(.print-include) {
+    display: none !important;
+  }
+  .desktop-workspace-modals .fixed.inset-0 {
+    position: relative !important;
+    right: 0 !important;
+    inset: auto !important;
+    background: transparent !important;
+  }
+  table {
+    page-break-inside: auto;
+    width: 100% !important;
+    border-collapse: collapse !important;
+  }
+  tr {
+    page-break-inside: avoid;
+    page-break-after: auto;
+  }
+  thead {
+    display: table-header-group;
+  }
+  tfoot {
+    display: table-footer-group;
+  }
+  th, td {
+    border: 1px solid #000000 !important;
+    color: #000000 !important;
+    padding: 6px !important;
+  }
 }
 
-.custom-customer-pin .leaflet-marker-icon {
-  overflow: visible !important;
-}
-
-.user-gps-marker {
-  background: transparent !important;
-  border: none !important;
-  overflow: visible !important;
-}

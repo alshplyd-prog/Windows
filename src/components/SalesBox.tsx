@@ -224,9 +224,9 @@ export const SalesBox: React.FC<SalesBoxProps> = ({
   }, [selectedListId, customerLists, isAr]);
 
   return (
-    <div className="flex flex-col h-full w-full bg-white dark:bg-slate-900 font-sans dir-rtl select-none">
-      {/* Responsive Filter Bar - Matched to dark slate-900 sidebar */}
-      <div className="p-2 sm:p-3 md:p-3.5 bg-slate-900 text-slate-100 border-b border-slate-800 shrink-0 space-y-2">
+    <div className="flex flex-col h-full w-full bg-white font-sans dir-rtl select-none text-slate-900">
+      {/* Responsive Filter Bar */}
+      <div className="p-2 sm:p-3 md:p-3.5 bg-slate-100 text-slate-900 border-b border-slate-200 shrink-0 space-y-2">
         {/* Top Controls Row: List Selector + From Date + To Date in a single row on mobile */}
         <div className="grid grid-cols-3 gap-1 sm:gap-2 w-full items-center">
           {/* Customer List Selector */}
@@ -409,36 +409,36 @@ export const SalesBox: React.FC<SalesBoxProps> = ({
       </div>
 
       {/* Expanded Table Container (Fills Full Height & Width) */}
-      <div className="flex-1 w-full overflow-auto bg-white dark:bg-slate-900 relative">
-        <table className="w-full text-right border-collapse border border-slate-800 dark:border-slate-700 min-w-[700px]">
+      <div className="flex-1 w-full overflow-auto bg-white relative">
+        <table className="w-full text-right border-collapse border border-slate-300 min-w-[700px]">
           {/* Frozen Table Header */}
           <thead className="sticky top-0 z-20 shadow-xs">
-            <tr className="bg-slate-900 text-slate-100 font-black border-b border-slate-800 text-xs sm:text-sm">
-              <th className="sticky top-0 z-20 bg-slate-900 px-2 py-2 border border-slate-800 text-center whitespace-nowrap w-10">
+            <tr className="bg-slate-200 text-slate-900 font-black border-b border-slate-300 text-xs sm:text-sm">
+              <th className="sticky top-0 z-20 bg-slate-200 px-2 py-2 border border-slate-300 text-center whitespace-nowrap w-10">
                 #
               </th>
-              <th className="sticky top-0 z-20 bg-slate-900 px-2 py-2 border border-slate-800 text-center whitespace-nowrap">
+              <th className="sticky top-0 z-20 bg-slate-200 px-2 py-2 border border-slate-300 text-center whitespace-nowrap">
                 {isAr ? 'التاريخ' : 'Date'}
               </th>
-              <th className="sticky top-0 z-20 bg-slate-900 px-2.5 py-2 border border-slate-800 text-right whitespace-nowrap">
+              <th className="sticky top-0 z-20 bg-slate-200 px-2.5 py-2 border border-slate-300 text-right whitespace-nowrap">
                 {isAr ? 'اسم الزبون' : 'Customer Name'}
               </th>
-              <th className="sticky top-0 z-20 bg-slate-900 px-2.5 py-2 border border-slate-800 text-right whitespace-nowrap">
+              <th className="sticky top-0 z-20 bg-slate-200 px-2.5 py-2 border border-slate-300 text-right whitespace-nowrap">
                 {isAr ? 'نوع المادة والعدد' : 'Item & Quantity'}
               </th>
-              <th className="sticky top-0 z-20 bg-slate-900 px-2 py-2 border border-slate-800 text-center whitespace-nowrap">
+              <th className="sticky top-0 z-20 bg-slate-200 px-2 py-2 border border-slate-300 text-center whitespace-nowrap">
                 {isAr ? 'القسط' : 'Installment'}
               </th>
-              <th className="sticky top-0 z-20 bg-slate-900 px-2 py-2 border border-slate-800 text-center whitespace-nowrap">
+              <th className="sticky top-0 z-20 bg-slate-200 px-2 py-2 border border-slate-300 text-center whitespace-nowrap">
                 {isAr ? 'سعر الشراء' : 'Purchase Cost'}
               </th>
-              <th className="sticky top-0 z-20 bg-slate-900 px-2 py-2 border border-slate-800 text-center whitespace-nowrap">
+              <th className="sticky top-0 z-20 bg-slate-200 px-2 py-2 border border-slate-300 text-center whitespace-nowrap">
                 {isAr ? 'سعر البيع' : 'Selling Price'}
               </th>
-              <th className="sticky top-0 z-20 bg-slate-900 px-2 py-2 border border-slate-800 text-center whitespace-nowrap">
+              <th className="sticky top-0 z-20 bg-slate-200 px-2 py-2 border border-slate-300 text-center whitespace-nowrap">
                 {isAr ? 'القائمة المضاف عليها' : 'Added List'}
               </th>
-              <th className="sticky top-0 z-20 bg-slate-900 px-2 py-2 border border-slate-800 text-center whitespace-nowrap">
+              <th className="sticky top-0 z-20 bg-slate-200 px-2 py-2 border border-slate-300 text-center whitespace-nowrap">
                 {isAr ? 'البائع' : 'Seller / Rep'}
               </th>
             </tr>
@@ -537,24 +537,24 @@ export const SalesBox: React.FC<SalesBoxProps> = ({
 
           {/* Frozen Summary Footer Row */}
           {filteredSales.length > 0 && (
-            <tfoot className="sticky bottom-0 z-20 bg-[#b8cce4] dark:bg-slate-800 font-black text-slate-900 dark:text-slate-100 border-t-2 border-slate-900 dark:border-slate-500 shadow-md">
+            <tfoot className="sticky bottom-0 z-20 bg-slate-200 font-black text-slate-900 border-t-2 border-slate-400 shadow-md">
               <tr>
-                <td colSpan={3} className="sticky bottom-0 z-20 bg-[#b8cce4] dark:bg-slate-800 px-2.5 py-2 border border-slate-900 dark:border-slate-600 text-right font-black text-xs sm:text-sm">
+                <td colSpan={3} className="sticky bottom-0 z-20 bg-slate-200 px-2.5 py-2 border border-slate-300 text-right font-black text-xs sm:text-sm">
                   {isAr ? 'الإجمالي للفترة المحددة' : 'Period Totals'}
                 </td>
-                <td className="sticky bottom-0 z-20 bg-[#b8cce4] dark:bg-slate-800 px-2 py-2 border border-slate-900 dark:border-slate-600 text-center font-black text-xs sm:text-sm whitespace-nowrap text-blue-950 dark:text-blue-200">
+                <td className="sticky bottom-0 z-20 bg-slate-200 px-2 py-2 border border-slate-300 text-center font-black text-xs sm:text-sm whitespace-nowrap text-blue-950">
                   {isAr ? `مجموع العدد: ${totals.totalQty} جهاز` : `Total Qty: ${totals.totalQty}`}
                 </td>
-                <td className="sticky bottom-0 z-20 bg-[#b8cce4] dark:bg-slate-800 px-2 py-2 border border-slate-900 dark:border-slate-600 text-center font-black dir-ltr text-amber-900 dark:text-amber-200 text-xs sm:text-sm whitespace-nowrap">
+                <td className="sticky bottom-0 z-20 bg-slate-200 px-2 py-2 border border-slate-300 text-center font-black dir-ltr text-amber-900 text-xs sm:text-sm whitespace-nowrap">
                   {totals.totalDailyInst.toLocaleString('en-US')}
                 </td>
-                <td className="sticky bottom-0 z-20 bg-[#b8cce4] dark:bg-slate-800 px-2 py-2 border border-slate-900 dark:border-slate-600 text-center font-black dir-ltr text-rose-900 dark:text-rose-300 text-xs sm:text-sm whitespace-nowrap">
+                <td className="sticky bottom-0 z-20 bg-slate-200 px-2 py-2 border border-slate-300 text-center font-black dir-ltr text-rose-900 text-xs sm:text-sm whitespace-nowrap">
                   {totals.totalPurchase.toLocaleString('en-US')}
                 </td>
-                <td className="sticky bottom-0 z-20 bg-[#b8cce4] dark:bg-slate-800 px-2 py-2 border border-slate-900 dark:border-slate-600 text-center font-black dir-ltr text-blue-900 dark:text-blue-300 text-xs sm:text-sm whitespace-nowrap">
+                <td className="sticky bottom-0 z-20 bg-slate-200 px-2 py-2 border border-slate-300 text-center font-black dir-ltr text-blue-900 text-xs sm:text-sm whitespace-nowrap">
                   {totals.totalSelling.toLocaleString('en-US')}
                 </td>
-                <td colSpan={2} className="sticky bottom-0 z-20 bg-[#b8cce4] dark:bg-slate-800 px-2.5 py-2 border border-slate-900 dark:border-slate-600 text-center font-black text-emerald-900 dark:text-emerald-200 text-xs sm:text-sm whitespace-nowrap">
+                <td colSpan={2} className="sticky bottom-0 z-20 bg-slate-200 px-2.5 py-2 border border-slate-300 text-center font-black text-emerald-950 text-xs sm:text-sm whitespace-nowrap">
                   {isAr ? `الربح: ${totals.totalProfit.toLocaleString('en-US')} د.ع` : `Profit: ${totals.totalProfit.toLocaleString('en-US')}`}
                 </td>
               </tr>

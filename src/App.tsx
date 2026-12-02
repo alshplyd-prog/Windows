@@ -4276,7 +4276,7 @@ export default function App() {
   return (
     <div
       style={{ '--sidebar-offset': isSidebarCollapsed ? '4rem' : '14.5rem' } as React.CSSProperties}
-      className="min-h-screen bg-slate-900 text-slate-100 font-sans transition-colors duration-200 md:flex md:items-stretch dir-rtl"
+      className="min-h-screen bg-white text-slate-900 font-sans transition-colors duration-200 md:flex md:items-stretch dir-rtl"
     >
       {/* Desktop/Tablet Right-Side Sidebar starting at top-0 (محاذية للأعلى مقابل الشريط العلوي ولا تنغلق عند فتح الصناديق) */}
       <aside
@@ -4975,21 +4975,21 @@ export default function App() {
             ) : (
               /* Admin Home Screen: Full-Permission Application Control Dashboard */
               <div className="space-y-3 sm:space-y-4">
-                <div className="bg-slate-900 border border-slate-800 rounded-2xl p-3 sm:p-4 shadow-sm flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+                <div className="bg-white border border-slate-200 rounded-2xl p-3 sm:p-4 shadow-sm flex flex-col lg:flex-row lg:items-center justify-between gap-3">
                   <div className="flex items-center gap-2.5 min-w-0">
-                    <div className="p-2 rounded-xl bg-amber-950/70 text-amber-300 border border-amber-800/60 shrink-0">
+                    <div className="p-2 rounded-xl bg-amber-50 text-amber-600 border border-amber-200 shrink-0">
                       <ShieldCheck className="w-5 h-5" />
                     </div>
                     <div className="min-w-0">
                       <div className="flex items-center gap-2 flex-wrap">
-                        <h2 className="text-sm sm:text-base font-black text-slate-900 dark:text-slate-100">
+                        <h2 className="text-sm sm:text-base font-black text-slate-900">
                           {isAr ? 'لوحة قيادة التطبيق' : 'Application Control Dashboard'}
                         </h2>
-                        <span className="text-[10px] font-black px-2 py-0.5 rounded-md bg-emerald-100 dark:bg-emerald-950 text-emerald-800 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">
+                        <span className="text-[10px] font-black px-2 py-0.5 rounded-md bg-emerald-100 text-emerald-800 border border-emerald-200">
                           {isAr ? 'كامل الصلاحيات مفعلة' : 'Full Permissions Active'}
                         </span>
                       </div>
-                      <p className="text-[11px] text-slate-500 dark:text-slate-400 font-bold truncate">
+                      <p className="text-[11px] text-slate-500 font-bold truncate">
                         {isAr
                           ? 'تحكم شامل بجميع الأقسام، المبيعات، الصناديق، المخزن، المندوبين، واستعلامات السيرفر'
                           : 'Full control over customers, sales, funds, inventory, reps & server sync'}
@@ -5409,8 +5409,8 @@ export default function App() {
                 {/* Desktop/Tablet Home Workspace: Live Customers Rows Table directly on Home */}
                 <div className="hidden md:block space-y-3 pb-16">
                   {filteredContractEntries.length > 0 ? (
-                    <div className="bg-slate-900 border border-slate-800 rounded-2xl shadow-sm overflow-x-clip">
-                      <div className="sticky top-14 z-30 rounded-t-2xl overflow-hidden shadow-xs bg-slate-900">
+                    <div className="bg-white border border-slate-300 rounded-2xl shadow-sm overflow-x-clip">
+                      <div className="sticky top-14 z-30 rounded-t-2xl overflow-hidden shadow-xs bg-white">
                         {selectedContractIds.length > 0 && (
                           <div className="bg-teal-950/95 text-teal-200 border-b border-teal-800 px-3.5 py-2 flex items-center justify-between text-xs font-black">
                             <div className="flex items-center gap-2">
@@ -5450,13 +5450,13 @@ export default function App() {
                             </div>
                           </div>
                         )}
-                        <div className="grid grid-cols-[2.75rem_minmax(7rem,1.4fr)_minmax(5rem,0.95fr)_5.25rem_5.75rem_5.75rem_5.75rem_6.5rem_minmax(7.5rem,1.15fr)] items-center gap-1.5 px-2.5 py-2.5 bg-slate-900 text-slate-100 border-b border-slate-800 text-[11px] font-black">
-                          <div className="flex items-center gap-1">
+                        <div className="grid grid-cols-[5.5rem_minmax(7rem,1.4fr)_minmax(5rem,0.95fr)_5.25rem_5.75rem_5.75rem_5.75rem_6.5rem_minmax(7.5rem,1.15fr)] items-center gap-2.5 px-2.5 py-2.5 bg-slate-100 text-slate-900 border-b border-slate-300 text-[11px] font-black">
+                          <div className="flex items-center gap-1.5 border-l border-slate-300 pl-2">
                             <input
                               type="checkbox"
                               checked={filteredContractEntries.length > 0 && filteredContractEntries.every(({ contract }) => selectedContractIds.includes(contract.id))}
                               onChange={handleToggleSelectAllContracts}
-                              className="w-4 h-4 rounded border-slate-500 text-teal-600 focus:ring-teal-500 cursor-pointer shrink-0"
+                              className="w-4 h-4 rounded border-slate-400 text-teal-600 focus:ring-teal-500 cursor-pointer shrink-0"
                               title={isAr ? 'تحديد الكل' : 'Select All'}
                             />
                             <button
@@ -5465,14 +5465,14 @@ export default function App() {
                               className={`p-1 rounded-md border transition-colors cursor-pointer ${
                                 allCardsExpanded
                                   ? 'bg-teal-600 text-white border-teal-500'
-                                  : 'bg-slate-800 text-slate-300 border-slate-700 hover:bg-slate-700'
+                                  : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-200'
                               }`}
                             >
                               {allCardsExpanded ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
                             </button>
                             <span>#</span>
                           </div>
-                          <div>{isAr ? 'الزبون' : 'Customer'}</div>
+                          <div className="pr-2">{isAr ? 'الزبون' : 'Customer'}</div>
                           <div>{isAr ? 'المادة' : 'Item'}</div>
                           <div>{isAr ? 'القسط' : 'Installment'}</div>
                           <div>{isAr ? 'الواصل' : 'Paid'}</div>
@@ -5482,7 +5482,7 @@ export default function App() {
                           <div className="text-left">{isAr ? 'الإجراءات' : 'Actions'}</div>
                         </div>
                       </div>
-                      <div className="divide-y divide-slate-800 rounded-b-2xl overflow-hidden">
+                      <div className="divide-y divide-slate-200 rounded-b-2xl overflow-hidden bg-white">
                         {filteredContractEntries.map(({ contract, distanceMeters }, index) => (
                           <ContractCard
                             key={contract.id}
@@ -5652,10 +5652,10 @@ export default function App() {
 
           return (
             <div className="space-y-2.5 pb-20 sm:pb-16">
-              {/* Pinned Sticky Table Column Headers directly beneath unified top bar (matched to dark slate-900 sidebar) */}
-              <div className="sticky top-14 z-30 pt-1 bg-slate-900/95 backdrop-blur-xs">
+              {/* Pinned Sticky Table Column Headers directly beneath unified top bar */}
+              <div className="sticky top-14 z-30 pt-1 bg-white/95 backdrop-blur-xs">
                 {filteredContractEntries.length > 0 && (
-                  <div className="rounded-t-2xl overflow-hidden border border-slate-800 bg-slate-900 text-slate-100 shadow-sm">
+                  <div className="rounded-t-2xl overflow-hidden border border-slate-300 bg-slate-100 text-slate-900 shadow-sm">
                     {selectedContractIds.length > 0 && (
                       <div className="bg-teal-950/95 text-teal-200 border-b border-teal-800 px-3.5 py-2 flex items-center justify-between text-xs font-black">
                         <div className="flex items-center gap-2">
@@ -5696,13 +5696,13 @@ export default function App() {
                       </div>
                     )}
                     {/* Desktop Table Header Row */}
-                    <div className="hidden md:grid md:grid-cols-[2.75rem_minmax(7rem,1.4fr)_minmax(5rem,0.95fr)_5.25rem_5.75rem_5.75rem_5.75rem_6.5rem_minmax(7.5rem,1.15fr)] items-center gap-1.5 px-2.5 py-2.5 text-[11px] font-black">
-                      <div className="flex items-center gap-1">
+                    <div className="hidden md:grid md:grid-cols-[5.5rem_minmax(7rem,1.4fr)_minmax(5rem,0.95fr)_5.25rem_5.75rem_5.75rem_5.75rem_6.5rem_minmax(7.5rem,1.15fr)] items-center gap-2.5 px-2.5 py-2.5 text-[11px] font-black border-b border-slate-300">
+                      <div className="flex items-center gap-1.5 border-l border-slate-300 pl-2">
                         <input
                           type="checkbox"
                           checked={filteredContractEntries.length > 0 && filteredContractEntries.every(({ contract }) => selectedContractIds.includes(contract.id))}
                           onChange={handleToggleSelectAllContracts}
-                          className="w-4 h-4 rounded border-slate-500 text-teal-600 focus:ring-teal-500 cursor-pointer shrink-0"
+                          className="w-4 h-4 rounded border-slate-400 text-teal-600 focus:ring-teal-500 cursor-pointer shrink-0"
                           title={isAr ? 'تحديد الكل' : 'Select All'}
                         />
                         <button
@@ -5712,14 +5712,14 @@ export default function App() {
                           className={`p-1 rounded-md border transition-colors cursor-pointer ${
                             allCardsExpanded
                               ? 'bg-teal-600 text-white border-teal-500'
-                              : 'bg-slate-800 text-slate-300 border-slate-700 hover:bg-slate-700'
+                              : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-200'
                           }`}
                         >
                           {allCardsExpanded ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
                         </button>
                         <span>#</span>
                       </div>
-                      <div>{isAr ? 'الزبون' : 'Customer'}</div>
+                      <div className="pr-2">{isAr ? 'الزبون' : 'Customer'}</div>
                       <div>{isAr ? 'المادة' : 'Item'}</div>
                       <div>{isAr ? 'القسط' : 'Installment'}</div>
                       <div>{isAr ? 'الواصل' : 'Paid'}</div>
@@ -5730,12 +5730,12 @@ export default function App() {
                     </div>
 
                     {/* Mobile Compact Header Bar */}
-                    <div className="flex md:hidden items-center justify-between px-3 py-2 text-[11px] font-black text-slate-100">
+                    <div className="flex md:hidden items-center justify-between px-3 py-2 text-[11px] font-black text-slate-900">
                       <span>{isAr ? `صفوف الزبائن (${filteredContractEntries.length})` : `Customers (${filteredContractEntries.length})`}</span>
                       <button
                         type="button"
                         onClick={handleToggleAllCards}
-                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-slate-800 border border-slate-700 text-[10px] font-extrabold text-slate-200"
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-white border border-slate-300 text-[10px] font-extrabold text-slate-800"
                       >
                         {allCardsExpanded ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
                         <span>{allCardsExpanded ? (isAr ? 'إخفاء التفاصيل' : 'Less') : (isAr ? 'تفاصيل البيع' : 'Details')}</span>
@@ -5747,9 +5747,9 @@ export default function App() {
 
               {/* Customers Rows Data Table */}
               {filteredContractEntries.length > 0 ? (
-                <div className="bg-slate-900 border border-slate-800 rounded-b-2xl -mt-2.5 shadow-sm overflow-hidden">
+                <div className="bg-white border border-slate-300 rounded-b-2xl -mt-2.5 shadow-sm overflow-hidden">
                   {/* Customer Rows */}
-                  <div className="divide-y divide-slate-800">
+                  <div className="divide-y divide-slate-200">
                     {filteredContractEntries.map(({ contract, distanceMeters }, index) => (
                       <ContractCard
                         key={contract.id}

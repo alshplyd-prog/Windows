@@ -16,7 +16,8 @@ import {
   History,
   ReceiptText,
   FileText,
-  RefreshCw
+  RefreshCw,
+  Printer
 } from 'lucide-react';
 import { Employee, EmployeeTransaction, Language, SalesRepresentative, CashFund } from '../types';
 import { ActionMenu } from './ActionMenu';
@@ -367,6 +368,15 @@ export const EmployeesView: React.FC<EmployeesViewProps> = ({
               </button>
             )}
 
+            <button
+              type="button"
+              onClick={() => window.print()}
+              className="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-900 border border-slate-300 font-bold text-xs flex items-center justify-center gap-1.5 shadow-xs transition-all whitespace-nowrap cursor-pointer"
+            >
+              <Printer className="w-3.5 h-3.5" />
+              <span>{isAr ? 'طباعة' : 'Print'}</span>
+            </button>
+
             {isAdmin && (
               <button
                 onClick={() => handleOpenEmpModal()}
@@ -440,31 +450,31 @@ export const EmployeesView: React.FC<EmployeesViewProps> = ({
           </div>
 
           {/* Direct Transaction Table (Wide & Responsive) */}
-          <div className="bg-slate-900 rounded-2xl p-4 border border-slate-800 shadow-xs space-y-3">
-            <div className="flex items-center justify-between border-b border-slate-800 pb-2.5">
+          <div className="bg-white rounded-2xl p-4 border border-slate-200 shadow-xs space-y-3">
+            <div className="flex items-center justify-between border-b border-slate-200 pb-2.5">
               <div className="flex items-center gap-2">
-                <ReceiptText className="w-4 h-4 text-teal-400" />
-                <h3 className="text-xs sm:text-sm font-black text-slate-100">
+                <ReceiptText className="w-4 h-4 text-teal-600" />
+                <h3 className="text-xs sm:text-sm font-black text-slate-900">
                   {isAr ? 'سجل حركات السلف والديون' : 'Debts & Loans History'}
                 </h3>
               </div>
-              <span className="text-xs font-bold text-slate-400">
+              <span className="text-xs font-bold text-slate-500">
                 {directTxs.length} {isAr ? 'سجل مقيد' : 'records'}
               </span>
             </div>
 
             {directTxs.length > 0 ? (
-              <div className="overflow-x-auto rounded-xl border border-slate-800 shadow-2xs">
-                <table className="w-full text-center text-xs border-collapse border border-slate-800">
+              <div className="overflow-x-auto rounded-xl border border-slate-300 shadow-2xs bg-white">
+                <table className="w-full text-center text-xs border-collapse border border-slate-300">
                   <thead>
-                    <tr className="bg-slate-950/70 text-slate-100 font-black">
-                      <th className="border border-slate-800 py-2.5 px-3">{isAr ? 'نوع الحركة' : 'Type'}</th>
-                      <th className="border border-slate-800 py-2.5 px-3">{isAr ? 'المبلغ' : 'Amount'}</th>
-                      <th className="border border-slate-800 py-2.5 px-3">{isAr ? 'التاريخ' : 'Date'}</th>
-                      <th className="border border-slate-800 py-2.5 px-3">{isAr ? 'التفاصيل / الملاحظة' : 'Details'}</th>
+                    <tr className="bg-slate-100 text-slate-900 font-black">
+                      <th className="border border-slate-300 py-2.5 px-3">{isAr ? 'نوع الحركة' : 'Type'}</th>
+                      <th className="border border-slate-300 py-2.5 px-3">{isAr ? 'المبلغ' : 'Amount'}</th>
+                      <th className="border border-slate-300 py-2.5 px-3">{isAr ? 'التاريخ' : 'Date'}</th>
+                      <th className="border border-slate-300 py-2.5 px-3">{isAr ? 'التفاصيل / الملاحظة' : 'Details'}</th>
                     </tr>
                   </thead>
-                  <tbody className="font-semibold text-slate-200">
+                  <tbody className="font-semibold text-slate-800 bg-white">
                     {directTxs.map((tx) => {
                       const isLoan = tx.type === 'loan';
                       return (
@@ -516,7 +526,7 @@ export const EmployeesView: React.FC<EmployeesViewProps> = ({
               return (
                 <div
                   key={emp.id}
-                  className="bg-slate-900 rounded-2xl p-3.5 border border-slate-800 shadow-xs hover:border-slate-700 transition-all"
+                  className="bg-white rounded-2xl p-3.5 border border-slate-200 shadow-xs hover:border-teal-300 transition-all"
                 >
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                     {/* Employee Details */}
@@ -633,9 +643,9 @@ export const EmployeesView: React.FC<EmployeesViewProps> = ({
           </div>
 
           {filteredEmployees.length === 0 && (
-            <div className="bg-slate-900 rounded-2xl p-8 border border-slate-800 text-center space-y-2">
-              <Users className="w-10 h-10 text-slate-600 mx-auto" />
-              <p className="text-sm font-bold text-slate-300">
+            <div className="bg-white rounded-2xl p-8 border border-slate-200 text-center space-y-2 shadow-xs">
+              <Users className="w-10 h-10 text-slate-400 mx-auto" />
+              <p className="text-sm font-bold text-slate-600">
                 {effectiveSearch
                   ? (isAr ? 'لا توجد نتائج مطابقة لبحثك' : 'No matching employees found')
                   : (isAr ? 'لا يوجد أي موظفين حالياً - القائمة فارغة تماماً' : 'No employees currently registered')}
@@ -654,7 +664,7 @@ export const EmployeesView: React.FC<EmployeesViewProps> = ({
 
         return (
           <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-slate-950/75 backdrop-blur-sm animate-in fade-in duration-200 dir-rtl">
-            <div className="bg-slate-900 rounded-3xl w-full max-w-5xl sm:max-w-6xl xl:max-w-7xl shadow-2xl border border-slate-800 flex flex-col max-h-[92vh] overflow-hidden">
+            <div className="bg-white rounded-3xl w-full max-w-5xl sm:max-w-6xl xl:max-w-7xl shadow-2xl border border-slate-200 flex flex-col max-h-[92vh] overflow-hidden">
               <div className="flex items-center justify-between border-b border-slate-800 bg-slate-900 text-slate-100 px-4 sm:px-5 py-3 shrink-0">
                 <div className="flex items-center gap-2">
                   <div className="p-1.5 rounded-xl bg-slate-800 border border-slate-700 text-teal-400">
@@ -672,25 +682,25 @@ export const EmployeesView: React.FC<EmployeesViewProps> = ({
                 </button>
               </div>
 
-              <div className="p-4 sm:p-5 overflow-y-auto flex-1">
+              <div className="p-4 sm:p-5 overflow-y-auto flex-1 bg-white">
               {/* Grid-lined Table */}
               {empTxs.length > 0 ? (
-                <div className="overflow-x-auto rounded-xl border border-slate-300 dark:border-slate-700 shadow-2xs">
-                  <table className="w-full text-center text-xs border-collapse border border-slate-300 dark:border-slate-700">
+                <div className="overflow-x-auto rounded-xl border border-slate-300 shadow-2xs bg-white">
+                  <table className="w-full text-center text-xs border-collapse border border-slate-300">
                     <thead>
-                      <tr className="bg-slate-900 text-slate-100 font-black">
-                        <th className="border border-slate-800 py-2.5 px-3">{isAr ? 'نوع الدين' : 'Type'}</th>
-                        <th className="border border-slate-800 py-2.5 px-3">{isAr ? 'المبلغ' : 'Amount'}</th>
-                        <th className="border border-slate-800 py-2.5 px-3">{isAr ? 'التاريخ' : 'Date'}</th>
-                        <th className="border border-slate-800 py-2.5 px-3">{isAr ? 'التفاصيل / الملاحظة' : 'Details'}</th>
+                      <tr className="bg-slate-100 text-slate-900 font-black">
+                        <th className="border border-slate-300 py-2.5 px-3">{isAr ? 'نوع الدين' : 'Type'}</th>
+                        <th className="border border-slate-300 py-2.5 px-3">{isAr ? 'المبلغ' : 'Amount'}</th>
+                        <th className="border border-slate-300 py-2.5 px-3">{isAr ? 'التاريخ' : 'Date'}</th>
+                        <th className="border border-slate-300 py-2.5 px-3">{isAr ? 'التفاصيل / الملاحظة' : 'Details'}</th>
                         {isAdmin && (
-                          <th className="border border-slate-800 py-2.5 px-3">
+                          <th className="border border-slate-300 py-2.5 px-3">
                             {isAr ? 'إجراءات' : 'Actions'}
                           </th>
                         )}
                       </tr>
                     </thead>
-                    <tbody className="font-semibold text-slate-700 dark:text-slate-200">
+                    <tbody className="font-semibold text-slate-800 bg-white">
                       {empTxs.map((tx) => {
                         const isLoan = tx.type === 'loan';
                         return (

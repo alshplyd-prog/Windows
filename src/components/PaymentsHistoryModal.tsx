@@ -634,12 +634,12 @@ export const PaymentsHistoryModal: React.FC<PaymentsHistoryModalProps> = ({
           )}
 
           {filtered.length > 0 ? (
-            <div className="overflow-x-auto overflow-y-auto border border-slate-200 dark:border-slate-700 rounded-2xl shadow-2xs max-h-[calc(88vh-250px)]">
+            <div className="overflow-x-auto overflow-y-auto border border-slate-300 rounded-2xl shadow-2xs max-h-[calc(88vh-250px)] bg-white">
               <table className="w-full text-right text-xs min-w-[760px] border-collapse">
-                <thead className="sticky top-0 z-20 bg-slate-900 border-b border-slate-800 shadow-xs">
-                  <tr className="text-slate-100 font-black text-xs">
+                <thead className="sticky top-0 z-20 bg-slate-100 border-b border-slate-300 shadow-xs">
+                  <tr className="text-slate-900 font-black text-xs">
                     {canSelectPayments && (
-                      <th className="py-3 px-3 text-center w-10 sticky top-0 bg-slate-900">
+                      <th className="py-3 px-3 text-center w-10 sticky top-0 bg-slate-100">
                         <input
                           type="checkbox"
                           checked={filtered.length > 0 && selectedPaymentIds.length === filtered.length}
@@ -650,31 +650,31 @@ export const PaymentsHistoryModal: React.FC<PaymentsHistoryModalProps> = ({
                               setSelectedPaymentIds([]);
                             }
                           }}
-                          className="w-4 h-4 rounded border-slate-500 text-amber-500 focus:ring-amber-500 cursor-pointer"
+                          className="w-4 h-4 rounded border-slate-400 text-amber-500 focus:ring-amber-500 cursor-pointer"
                         />
                       </th>
                     )}
-                    <th className="py-3 px-3.5 sticky top-0 bg-slate-900 whitespace-nowrap">
+                    <th className="py-3 px-3.5 sticky top-0 bg-slate-100 whitespace-nowrap">
                       {isAr ? 'الزبون' : 'Customer'}
                     </th>
-                    <th className="py-3 px-3.5 sticky top-0 bg-slate-900 whitespace-nowrap">
+                    <th className="py-3 px-3.5 sticky top-0 bg-slate-100 whitespace-nowrap">
                       {isAr ? 'المبلغ' : 'Amount'}
                     </th>
-                    <th className="py-3 px-3.5 sticky top-0 bg-slate-900 whitespace-nowrap">
+                    <th className="py-3 px-3.5 sticky top-0 bg-slate-100 whitespace-nowrap">
                       {isAr ? 'التاريخ والوقت' : 'Date & Time'}
                     </th>
-                    <th className="py-3 px-3.5 sticky top-0 bg-slate-900 whitespace-nowrap">
+                    <th className="py-3 px-3.5 sticky top-0 bg-slate-100 whitespace-nowrap">
                       {isAr ? 'المحصل' : 'Collector'}
                     </th>
-                    <th className="py-3 px-3.5 sticky top-0 bg-slate-900 whitespace-nowrap">
+                    <th className="py-3 px-3.5 sticky top-0 bg-slate-100 whitespace-nowrap">
                       {isAr ? 'القائمة' : 'List'}
                     </th>
-                    <th className="py-3 px-3.5 text-center sticky top-0 bg-slate-900 whitespace-nowrap">
+                    <th className="py-3 px-3.5 text-center sticky top-0 bg-slate-100 whitespace-nowrap">
                       {isAr ? 'الإجراءات' : 'Actions'}
                     </th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-100 dark:divide-slate-800 font-semibold text-slate-800 dark:text-slate-200">
+                <tbody className="divide-y divide-slate-200 font-semibold text-slate-800 bg-white">
                   {filtered.map((p) => {
                     const isDeletingThis = deletingPaymentId === p.id;
                     const contract = resolveContractForPayment(p);

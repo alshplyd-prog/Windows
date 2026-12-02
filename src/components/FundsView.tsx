@@ -19,7 +19,8 @@ import {
   BadgeDollarSign,
   ArrowUp,
   ArrowDown,
-  RefreshCw
+  RefreshCw,
+  Printer
 } from 'lucide-react';
 import { CashFund, CustomerList, FundTransaction, InstallmentContract, Language, SalesRepresentative } from '../types';
 import { ActionMenu } from './ActionMenu';
@@ -471,6 +472,14 @@ export const FundsView: React.FC<FundsViewProps> = ({
 
           {/* Action Buttons */}
           <div className="flex items-center gap-2 flex-wrap">
+            <button
+              type="button"
+              onClick={() => window.print()}
+              className="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-900 border border-slate-300 font-black text-xs flex items-center gap-1.5 shadow-xs transition-all cursor-pointer"
+            >
+              <Printer className="w-3.5 h-3.5" />
+              <span>{isAr ? 'طباعة' : 'Print'}</span>
+            </button>
             {canEdit && (
               <button
                 type="button"
@@ -576,7 +585,7 @@ export const FundsView: React.FC<FundsViewProps> = ({
             return (
               <div
                 key={fund.id}
-                className="bg-slate-900 rounded-2xl p-4 border border-slate-800 shadow-xs hover:border-teal-500/60 transition-all flex flex-col justify-between space-y-3"
+                className="bg-white rounded-2xl p-4 border border-slate-200 shadow-xs hover:border-teal-500/60 transition-all flex flex-col justify-between space-y-3"
               >
                 <div>
                   <div className="flex items-start justify-between gap-2 mb-2">
@@ -786,7 +795,7 @@ export const FundsView: React.FC<FundsViewProps> = ({
                 return (
                   <div
                     key={list.id}
-                    className="bg-slate-900 rounded-3xl p-5 border border-slate-800 shadow-xs hover:border-teal-500/50 transition-all flex flex-col justify-between"
+                    className="bg-white rounded-3xl p-5 border border-slate-200 shadow-xs hover:border-teal-500/50 transition-all flex flex-col justify-between"
                   >
                     <div>
                       <div className="flex items-start justify-between mb-3">
@@ -915,8 +924,8 @@ export const FundsView: React.FC<FundsViewProps> = ({
 
       {/* Sub-Tab 3: Transaction History Log */}
       {activeSubTab === 'history' && (
-        <div className="bg-slate-900 rounded-2xl p-4 border border-slate-800 shadow-xs space-y-3">
-          {/* Controls Bar: Fund selector and Category Filters (Dark slate-900 header bar) */}
+        <div className="bg-white rounded-2xl p-4 border border-slate-200 shadow-xs space-y-3">
+          {/* Controls Bar: Fund selector and Category Filters */}
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3 rounded-2xl bg-slate-900 text-slate-100 border border-slate-800">
             {/* Filter category buttons */}
             <div className="flex flex-wrap items-center gap-1.5 overflow-x-auto text-xs font-bold no-scrollbar py-0.5">
@@ -1074,34 +1083,34 @@ export const FundsView: React.FC<FundsViewProps> = ({
             </div>
           </div>
 
-          {/* Grid-lined Transactions Table (جدول مخطط) */}
-          <div className="overflow-x-auto rounded-xl border border-slate-300 dark:border-slate-700 shadow-2xs">
-            <table className="w-full text-center text-xs border-collapse border border-slate-300 dark:border-slate-700">
+          {/* Grid-lined Transactions Table */}
+          <div className="overflow-x-auto rounded-xl border border-slate-300 shadow-2xs bg-white">
+            <table className="w-full text-center text-xs border-collapse border border-slate-300">
               <thead>
-                <tr className="bg-slate-900 text-slate-100 font-black">
+                <tr className="bg-slate-100 text-slate-900 font-black">
                   {canDelete && (
-                    <th className="border border-slate-800 py-2.5 px-3 w-10">
+                    <th className="border border-slate-300 py-2.5 px-3 w-10">
                       <input
                         type="checkbox"
                         checked={filteredTransactions.length > 0 && filteredTransactions.every(tx => selectedTxIds.includes(tx.id))}
                         onChange={handleSelectAllTransactions}
-                        className="rounded border-slate-500 text-teal-500 focus:ring-teal-500 w-4 h-4 cursor-pointer"
+                        className="rounded border-slate-400 text-teal-600 focus:ring-teal-500 w-4 h-4 cursor-pointer"
                         title={isAr ? 'تحديد الكل' : 'Select All'}
                       />
                     </th>
                   )}
-                  <th className="border border-slate-800 py-2.5 px-3">{isAr ? 'نوع الحركة' : 'Type'}</th>
-                  <th className="border border-slate-800 py-2.5 px-3">{isAr ? 'الصندوق' : 'Fund'}</th>
-                  <th className="border border-slate-800 py-2.5 px-3">{isAr ? 'المبلغ' : 'Amount'}</th>
-                  <th className="border border-slate-800 py-2.5 px-3">{isAr ? 'البيان والتفاصيل' : 'Note'}</th>
-                  <th className="border border-slate-800 py-2.5 px-3">{isAr ? 'المندوب / المستخدم' : 'Rep'}</th>
-                  <th className="border border-slate-800 py-2.5 px-3">{isAr ? 'التاريخ والوقت' : 'Date'}</th>
+                  <th className="border border-slate-300 py-2.5 px-3">{isAr ? 'نوع الحركة' : 'Type'}</th>
+                  <th className="border border-slate-300 py-2.5 px-3">{isAr ? 'الصندوق' : 'Fund'}</th>
+                  <th className="border border-slate-300 py-2.5 px-3">{isAr ? 'المبلغ' : 'Amount'}</th>
+                  <th className="border border-slate-300 py-2.5 px-3">{isAr ? 'البيان والتفاصيل' : 'Note'}</th>
+                  <th className="border border-slate-300 py-2.5 px-3">{isAr ? 'المندوب / المستخدم' : 'Rep'}</th>
+                  <th className="border border-slate-300 py-2.5 px-3">{isAr ? 'التاريخ والوقت' : 'Date'}</th>
                   {(canEdit || canDelete) && (
-                    <th className="border border-slate-800 py-2.5 px-3 w-20">{isAr ? 'العمليات' : 'Actions'}</th>
+                    <th className="border border-slate-300 py-2.5 px-3 w-20">{isAr ? 'العمليات' : 'Actions'}</th>
                   )}
                 </tr>
               </thead>
-              <tbody className="font-semibold text-slate-700 dark:text-slate-200">
+              <tbody className="font-semibold text-slate-800 bg-white">
                 {filteredTransactions.length > 0 ? (
                   filteredTransactions.map((tx) => {
                     const fund = funds.find((f) => f.id === tx.fundId);
