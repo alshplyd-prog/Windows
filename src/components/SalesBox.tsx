@@ -1,7 +1,9 @@
-import React, { useState, useMemo } from 'react';
-import { ShoppingBag, Calendar, Search, ChevronDown, Check, X, Layers } from 'lucide-react';
+import React, { useState, useMemo, useRef } from 'react';
+import { ShoppingBag, Calendar, Search, ChevronDown, Check, X, Layers, Printer } from 'lucide-react';
 import { InstallmentContract, CustomerList, InventoryItem, SalesRepresentative, Language } from '../types';
 import { getLocalDateString } from '../lib/dateUtils';
+import { triggerA4PagePrint } from '../lib/bluetoothPrinter';
+import { RtlDateField } from './RtlDateField';
 
 interface SalesBoxProps {
   contracts: InstallmentContract[];
@@ -26,6 +28,7 @@ export const SalesBox: React.FC<SalesBoxProps> = ({
 }) => {
   const isAr = lang === 'ar';
   const today = getLocalDateString();
+  const salesBoxRef = useRef<HTMLDivElement>(null);
 
   // Filter States
   const [selectedListId, setSelectedListId] = useState<string>('all');
@@ -224,24 +227,41 @@ export const SalesBox: React.FC<SalesBoxProps> = ({
   }, [selectedListId, customerLists, isAr]);
 
   return (
-    <div className="flex flex-col h-full w-full bg-white font-sans dir-rtl select-none text-slate-900">
-      {/* Responsive Filter Bar */}
-      <div className="p-2 sm:p-3 md:p-3.5 bg-slate-100 text-slate-900 border-b border-slate-200 shrink-0 space-y-2">
+    <div ref={salesBoxRef} className="flex flex-col h-full w-full bg-white font-sans dir-rtl select-none text-black print:h-auto">
+      {/* A4 Printable Header */}
+      <div className="hidden print:block px-4 py-3 border-b-2 border-black text-black">
+        <div className="flex items-center justify-between">
+          <div>
+            <h1 className="text-lg font-black text-black">{isAr ? 'صندوق المبيعات والشراء' : 'Sales & Purchase Report'}</h1>
+            <p className="text-xs font-bold text-black">
+              {selectedListLabel} • {startDate || '—'} → {endDate || '—'}
+            </p>
+          </div>
+          <div className="flex items-center gap-4 text-xs font-black text-black">
+            <span>{isAr ? `العدد: ${totals.count} مبيع` : `Sales: ${totals.count}`}</span>
+            <span>{isAr ? `الأجهزة: ${totals.totalQty}` : `Qty: ${totals.totalQty}`}</span>
+            <span>{isAr ? `البيع: ${totals.totalSelling.toLocaleString('en-US')} د.ع` : ''}</span>
+          </div>
+        </div>
+      </div>
+
+      {/* Responsive Filter Bar (Pure White + Crisp Black Controls) */}
+      <div className="print:hidden p-2 sm:p-3 md:p-3.5 bg-white text-black border-b border-slate-300 shrink-0 space-y-2">
         {/* Top Controls Row: List Selector + From Date + To Date in a single row on mobile */}
-        <div className="grid grid-cols-3 gap-1 sm:gap-2 w-full items-center">
+        <div className="grid grid-cols-3 gap-1.5 sm:gap-2 w-full items-center">
           {/* Customer List Selector */}
           <div className="relative w-full min-w-0">
             <button
               type="button"
               onClick={() => setIsListDropdownOpen((prev) => !prev)}
-              className="flex items-center justify-between gap-1 bg-slate-800 px-1.5 sm:px-2.5 py-1 sm:py-1.5 rounded-lg sm:rounded-xl border border-slate-700 shadow-2xs hover:bg-slate-700 w-full text-[10px] xs:text-[11px] sm:text-xs font-black text-slate-100 cursor-pointer"
+              className="flex items-center justify-between gap-1 bg-white px-2 sm:px-3 py-1.5 sm:py-2 rounded-xl border border-slate-300 shadow-2xs hover:bg-slate-50 w-full text-xs font-black text-black cursor-pointer"
               title={isAr ? 'تصفية حسب القائمة' : 'Filter by List'}
             >
               <div className="flex items-center gap-1 min-w-0 truncate">
-                <Layers className="w-3 h-3 xs:w-3.5 xs:h-3.5 text-teal-400 shrink-0" />
+                <Layers className="w-3.5 h-3.5 text-teal-700 shrink-0" />
                 <span className="truncate">{selectedListLabel}</span>
               </div>
-              <ChevronDown className="w-3 h-3 text-slate-400 shrink-0" />
+              <ChevronDown className="w-3.5 h-3.5 text-black shrink-0" />
             </button>
 
             {isListDropdownOpen && (
@@ -250,7 +270,7 @@ export const SalesBox: React.FC<SalesBoxProps> = ({
                   className="fixed inset-0 z-40"
                   onClick={() => setIsListDropdownOpen(false)}
                 />
-                <div className="absolute top-full right-0 mt-1 z-50 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-2xl shadow-xl p-1.5 w-full min-w-[200px] space-y-1">
+                <div className="absolute top-full right-0 mt-1 z-50 bg-white border border-slate-300 rounded-2xl shadow-xl p-1.5 w-full min-w-[200px] space-y-1">
                   <button
                     type="button"
                     onClick={() => {
@@ -259,15 +279,15 @@ export const SalesBox: React.FC<SalesBoxProps> = ({
                     }}
                     className={`flex items-center justify-between w-full px-3 py-2 rounded-xl text-xs sm:text-sm text-right cursor-pointer transition-colors ${
                       selectedListId === 'all'
-                        ? 'bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 font-black'
-                        : 'hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 font-bold'
+                        ? 'bg-blue-50 text-black font-black border border-blue-300'
+                        : 'hover:bg-slate-100 text-black font-bold'
                     }`}
                   >
                     <span>{isAr ? 'جميع القوائم المتاحة' : 'All Customer Lists'}</span>
-                    {selectedListId === 'all' && <Check className="w-4 h-4 text-blue-600" />}
+                    {selectedListId === 'all' && <Check className="w-4 h-4 text-blue-700" />}
                   </button>
 
-                  <div className="h-px bg-slate-200 dark:bg-slate-700 my-1" />
+                  <div className="h-px bg-slate-200 my-1" />
 
                   <div className="max-h-48 overflow-y-auto space-y-0.5 no-scrollbar">
                     {availableLists.map((list) => {
@@ -282,12 +302,12 @@ export const SalesBox: React.FC<SalesBoxProps> = ({
                           }}
                           className={`flex items-center justify-between w-full px-3 py-2 rounded-xl text-xs sm:text-sm text-right cursor-pointer transition-colors ${
                             isSelected
-                              ? 'bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 font-black'
-                              : 'hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 font-bold'
+                              ? 'bg-blue-50 text-black font-black border border-blue-300'
+                              : 'hover:bg-slate-100 text-black font-bold'
                           }`}
                         >
                           <span className="truncate">{list.name}</span>
-                          {isSelected && <Check className="w-4 h-4 text-blue-600" />}
+                          {isSelected && <Check className="w-4 h-4 text-blue-700" />}
                         </button>
                       );
                     })}
@@ -298,51 +318,37 @@ export const SalesBox: React.FC<SalesBoxProps> = ({
           </div>
 
           {/* From Date Picker */}
-          <div className="relative flex items-center gap-1 bg-slate-800 px-2 py-1 rounded-lg sm:rounded-xl border border-slate-700 shadow-2xs w-full min-w-0">
-            <div className="flex items-center gap-0.5 shrink-0">
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 shrink-0"></span>
-              <span className="text-[10px] xs:text-[11px] sm:text-xs font-black text-slate-300 whitespace-nowrap">
-                {isAr ? 'من:' : 'From:'}
-              </span>
-            </div>
-            <input
-              type="date"
-              value={startDate}
-              onChange={(e) => setStartDate(e.target.value)}
-              className="bg-transparent text-slate-100 font-mono text-xs focus:outline-none cursor-pointer w-full text-left"
-              title={isAr ? 'من تاريخ' : 'From Date'}
-            />
-          </div>
+          <RtlDateField
+            value={startDate}
+            onChange={setStartDate}
+            label={isAr ? 'من:' : 'From:'}
+            iconClassName="text-emerald-700"
+            isAr={isAr}
+            title={isAr ? 'من تاريخ' : 'From Date'}
+          />
 
           {/* To Date Picker */}
-          <div className="relative flex items-center gap-1 bg-slate-800 px-2 py-1 rounded-lg sm:rounded-xl border border-slate-700 shadow-2xs w-full min-w-0">
-            <div className="flex items-center gap-0.5 shrink-0">
-              <span className="w-1.5 h-1.5 rounded-full bg-teal-400 shrink-0"></span>
-              <span className="text-[10px] xs:text-[11px] sm:text-xs font-black text-slate-300 whitespace-nowrap">
-                {isAr ? 'إلى:' : 'To:'}
-              </span>
-            </div>
-            <input
-              type="date"
-              value={endDate}
-              onChange={(e) => setEndDate(e.target.value)}
-              className="bg-transparent text-slate-100 font-mono text-xs focus:outline-none cursor-pointer w-full text-left"
-              title={isAr ? 'إلى تاريخ' : 'To Date'}
-            />
-          </div>
+          <RtlDateField
+            value={endDate}
+            onChange={setEndDate}
+            label={isAr ? 'إلى:' : 'To:'}
+            iconClassName="text-teal-700"
+            isAr={isAr}
+            title={isAr ? 'إلى تاريخ' : 'To Date'}
+          />
         </div>
 
-        {/* Row 2: Search Input Box, Reset, Count, and Close Button */}
-        <div className="flex items-center gap-2 w-full">
+        {/* Row 2: Search Input Box, Reset, Count, Print A4, and Close Button */}
+        <div className="flex items-center gap-2 w-full flex-wrap sm:flex-nowrap">
           {/* Search Input Box */}
-          <div className="flex items-center gap-2 bg-slate-800 px-3 py-2 rounded-xl border border-slate-700 flex-1 min-w-0 shadow-2xs">
-            <Search className="w-4 h-4 text-slate-400 shrink-0" />
+          <div className="flex items-center gap-2 bg-white px-3 py-2 rounded-xl border border-slate-300 flex-1 min-w-[160px] shadow-2xs">
+            <Search className="w-4 h-4 text-black shrink-0" />
             <input
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder={isAr ? 'بحث عن زبون أو مادة أو هاتف...' : 'Search customer or item...'}
-              className="w-full bg-transparent font-bold text-slate-100 focus:outline-none placeholder:text-slate-400 text-xs sm:text-sm"
+              className="w-full bg-transparent font-bold text-black focus:outline-none placeholder:text-slate-500 text-xs sm:text-sm"
             />
           </div>
 
@@ -356,24 +362,35 @@ export const SalesBox: React.FC<SalesBoxProps> = ({
                 setSelectedListId('all');
                 setSearchQuery('');
               }}
-              className="px-2.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 font-black text-xs transition-colors shrink-0 whitespace-nowrap cursor-pointer shadow-2xs"
+              className="px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-black border border-slate-300 font-black text-xs transition-colors shrink-0 whitespace-nowrap cursor-pointer shadow-2xs"
             >
               {isAr ? 'إعادة ضبط' : 'Reset'}
             </button>
           )}
 
           {/* Sales Count & Total Items Pill */}
-          <div className="flex items-center gap-1.5 bg-slate-800 text-teal-300 border border-slate-700 px-2.5 sm:px-3 py-2 rounded-xl text-xs sm:text-sm font-black shrink-0 whitespace-nowrap shadow-2xs">
-            <ShoppingBag className="w-4 h-4 text-teal-400" />
+          <div className="flex items-center gap-1.5 bg-slate-100 text-black border border-slate-300 px-3 py-2 rounded-xl text-xs sm:text-sm font-black shrink-0 whitespace-nowrap shadow-2xs">
+            <ShoppingBag className="w-4 h-4 text-teal-700" />
             <span>{totals.count} {isAr ? 'مبيع' : 'Sales'} ({totals.totalQty} {isAr ? 'جهاز' : 'Items'})</span>
           </div>
+
+          {/* Print A4 Button */}
+          <button
+            type="button"
+            onClick={() => triggerA4PagePrint(salesBoxRef.current)}
+            className="px-3 py-2 rounded-xl bg-slate-900 hover:bg-black text-white font-black text-xs transition-colors cursor-pointer shrink-0 shadow-2xs inline-flex items-center gap-1.5"
+            title={isAr ? 'طباعة المبيعات بحجم A4' : 'Print Sales A4'}
+          >
+            <Printer className="w-4 h-4" />
+            <span>{isAr ? 'طباعة A4' : 'Print A4'}</span>
+          </button>
 
           {/* Close Button if provided */}
           {onClose && (
             <button
               type="button"
               onClick={onClose}
-              className="p-2 rounded-xl bg-slate-800 hover:bg-rose-600 border border-slate-700 text-slate-200 hover:text-white transition-colors cursor-pointer shrink-0 shadow-2xs"
+              className="p-2 rounded-xl bg-slate-100 hover:bg-rose-600 border border-slate-300 text-black hover:text-white transition-colors cursor-pointer shrink-0 shadow-2xs"
               title={isAr ? 'إغلاق' : 'Close'}
             >
               <X className="w-4 h-4" />
@@ -383,22 +400,22 @@ export const SalesBox: React.FC<SalesBoxProps> = ({
 
         {/* Item Types Summary Breakdown (مجموع نوع المادة والعدد وسعر شرائها) */}
         {itemTypeSummary.length > 0 && (
-          <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pt-1.5 border-t border-slate-800">
-            <span className="text-[10px] xs:text-[11px] font-black text-slate-400 shrink-0 flex items-center gap-1">
-              <Layers className="w-3.5 h-3.5 text-teal-400" />
+          <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pt-1.5 border-t border-slate-200">
+            <span className="text-xs font-black text-black shrink-0 flex items-center gap-1">
+              <Layers className="w-3.5 h-3.5 text-teal-700" />
               {isAr ? 'مجموع المواد:' : 'Items Summary:'}
             </span>
             {itemTypeSummary.map((item, i) => (
               <span
                 key={i}
-                className="inline-flex items-center gap-1.5 bg-slate-800 border border-slate-700 px-2 py-0.5 rounded-lg text-[10px] xs:text-[11px] font-black shrink-0 shadow-2xs whitespace-nowrap"
+                className="inline-flex items-center gap-1.5 bg-slate-50 border border-slate-300 px-2.5 py-1 rounded-lg text-xs font-black shrink-0 shadow-2xs whitespace-nowrap"
               >
-                <span className="text-slate-100 font-black">{item.name}</span>
-                <span className="bg-teal-950 text-teal-300 border border-teal-800 px-1.5 py-0.2 rounded-md font-extrabold text-[10px]">
+                <span className="text-black font-black">{item.name}</span>
+                <span className="bg-slate-200 text-black border border-slate-300 px-1.5 py-0.5 rounded-md font-black text-[11px]">
                   {isAr ? `العدد: ${item.qty}` : `Qty: ${item.qty}`}
                 </span>
                 {item.totalPurchase > 0 && (
-                  <span className="text-rose-300 font-bold text-[10px]" dir="ltr">
+                  <span className="text-black font-bold text-[11px]" dir="ltr">
                     ({item.totalPurchase.toLocaleString('en-US')} د.ع)
                   </span>
                 )}
@@ -409,45 +426,45 @@ export const SalesBox: React.FC<SalesBoxProps> = ({
       </div>
 
       {/* Expanded Table Container (Fills Full Height & Width) */}
-      <div className="flex-1 w-full overflow-auto bg-white relative">
-        <table className="w-full text-right border-collapse border border-slate-300 min-w-[700px]">
+      <div className="flex-1 w-full overflow-auto bg-white relative print:overflow-visible">
+        <table className="w-full text-right border-collapse border border-slate-300 min-w-[700px] print:min-w-0">
           {/* Frozen Table Header */}
-          <thead className="sticky top-0 z-20 shadow-xs">
-            <tr className="bg-slate-200 text-slate-900 font-black border-b border-slate-300 text-xs sm:text-sm">
-              <th className="sticky top-0 z-20 bg-slate-200 px-2 py-2 border border-slate-300 text-center whitespace-nowrap w-10">
+          <thead className="sticky top-0 z-20 shadow-xs print:static">
+            <tr className="bg-slate-200 text-black font-black border-b border-slate-300 text-xs sm:text-sm">
+              <th className="sticky top-0 z-20 bg-slate-200 px-2 py-2.5 border border-slate-300 text-center whitespace-nowrap w-10 print:static">
                 #
               </th>
-              <th className="sticky top-0 z-20 bg-slate-200 px-2 py-2 border border-slate-300 text-center whitespace-nowrap">
+              <th className="sticky top-0 z-20 bg-slate-200 px-2 py-2.5 border border-slate-300 text-center whitespace-nowrap print:static">
                 {isAr ? 'التاريخ' : 'Date'}
               </th>
-              <th className="sticky top-0 z-20 bg-slate-200 px-2.5 py-2 border border-slate-300 text-right whitespace-nowrap">
+              <th className="sticky top-0 z-20 bg-slate-200 px-2.5 py-2.5 border border-slate-300 text-right whitespace-nowrap print:static">
                 {isAr ? 'اسم الزبون' : 'Customer Name'}
               </th>
-              <th className="sticky top-0 z-20 bg-slate-200 px-2.5 py-2 border border-slate-300 text-right whitespace-nowrap">
+              <th className="sticky top-0 z-20 bg-slate-200 px-2.5 py-2.5 border border-slate-300 text-right whitespace-nowrap print:static">
                 {isAr ? 'نوع المادة والعدد' : 'Item & Quantity'}
               </th>
-              <th className="sticky top-0 z-20 bg-slate-200 px-2 py-2 border border-slate-300 text-center whitespace-nowrap">
+              <th className="sticky top-0 z-20 bg-slate-200 px-2 py-2.5 border border-slate-300 text-center whitespace-nowrap print:static">
                 {isAr ? 'القسط' : 'Installment'}
               </th>
-              <th className="sticky top-0 z-20 bg-slate-200 px-2 py-2 border border-slate-300 text-center whitespace-nowrap">
+              <th className="sticky top-0 z-20 bg-slate-200 px-2 py-2.5 border border-slate-300 text-center whitespace-nowrap print:static">
                 {isAr ? 'سعر الشراء' : 'Purchase Cost'}
               </th>
-              <th className="sticky top-0 z-20 bg-slate-200 px-2 py-2 border border-slate-300 text-center whitespace-nowrap">
+              <th className="sticky top-0 z-20 bg-slate-200 px-2 py-2.5 border border-slate-300 text-center whitespace-nowrap print:static">
                 {isAr ? 'سعر البيع' : 'Selling Price'}
               </th>
-              <th className="sticky top-0 z-20 bg-slate-200 px-2 py-2 border border-slate-300 text-center whitespace-nowrap">
+              <th className="sticky top-0 z-20 bg-slate-200 px-2 py-2.5 border border-slate-300 text-center whitespace-nowrap print:static">
                 {isAr ? 'القائمة المضاف عليها' : 'Added List'}
               </th>
-              <th className="sticky top-0 z-20 bg-slate-200 px-2 py-2 border border-slate-300 text-center whitespace-nowrap">
+              <th className="sticky top-0 z-20 bg-slate-200 px-2 py-2.5 border border-slate-300 text-center whitespace-nowrap print:static">
                 {isAr ? 'البائع' : 'Seller / Rep'}
               </th>
             </tr>
           </thead>
 
-          <tbody className="divide-y divide-slate-300 dark:divide-slate-700 font-black text-slate-900 dark:text-slate-100 text-xs sm:text-sm">
+          <tbody className="divide-y divide-slate-300 font-black text-black text-xs sm:text-sm bg-white">
             {filteredSales.length === 0 ? (
               <tr>
-                <td colSpan={9} className="p-12 text-center text-slate-400 font-bold text-xs sm:text-sm">
+                <td colSpan={9} className="p-12 text-center text-black font-bold text-sm">
                   {isAr ? 'لا توجد عمليات بيع مطابقة للفلتر والتاريخ المحدد' : 'No sales records match the selected filters'}
                 </td>
               </tr>
@@ -459,53 +476,53 @@ export const SalesBox: React.FC<SalesBoxProps> = ({
                 const listName = c.listName || customerLists.find((l) => l.id === c.listId)?.name || '—';
 
                 return (
-                  <tr key={c.id} className="hover:bg-blue-50/80 dark:hover:bg-slate-700/60 transition-colors">
+                  <tr key={c.id} className="bg-white hover:bg-slate-50 transition-colors">
                     {/* # Index */}
-                    <td className="px-2 py-1.5 border border-slate-900 dark:border-slate-600 text-center font-bold text-slate-500 dark:text-slate-400 text-xs">
+                    <td className="px-2 py-2 border border-slate-300 text-center font-black text-black text-xs sm:text-sm">
                       {idx + 1}
                     </td>
 
                     {/* Date */}
-                    <td className="px-2 py-1.5 border border-slate-900 dark:border-slate-600 text-center font-black dir-ltr text-slate-800 dark:text-slate-200 text-xs whitespace-nowrap">
+                    <td className="px-2 py-2 border border-slate-300 text-center font-black dir-ltr text-black text-xs sm:text-sm whitespace-nowrap">
                       {c.startDate || getLocalDateString(c.createdAt)}
                     </td>
 
                     {/* Customer Name */}
-                    <td className="px-2.5 py-1.5 border border-slate-900 dark:border-slate-600 font-black">
+                    <td className="px-2.5 py-2 border border-slate-300 font-black text-black">
                       {onOpenCustomerHistory ? (
                         <button
                           type="button"
                           onClick={() => onOpenCustomerHistory(c)}
-                          className="text-blue-700 dark:text-blue-400 hover:underline text-right font-black cursor-pointer text-xs sm:text-sm block truncate max-w-[200px]"
+                          className="text-black hover:underline text-right font-black cursor-pointer text-xs sm:text-sm block truncate max-w-[200px]"
                         >
                           {c.customerName}
                         </button>
                       ) : (
-                        <span className="text-slate-900 dark:text-slate-100 font-black text-xs sm:text-sm truncate block max-w-[200px]">
+                        <span className="text-black font-black text-xs sm:text-sm truncate block max-w-[200px]">
                           {c.customerName}
                         </span>
                       )}
                     </td>
 
                     {/* Item Name & Quantity in SAME cell */}
-                    <td className="px-2.5 py-1.5 border border-slate-900 dark:border-slate-600 text-right text-slate-900 dark:text-slate-100 font-bold text-xs sm:text-sm">
-                      <span className="bg-slate-100 dark:bg-slate-750 px-1.5 py-0.5 rounded text-slate-800 dark:text-slate-200 inline-block font-black">
+                    <td className="px-2.5 py-2 border border-slate-300 text-right text-black font-black text-xs sm:text-sm">
+                      <span className="bg-slate-100 px-2 py-0.5 rounded border border-slate-300 text-black inline-block font-black">
                         {formatItemAndQty(c)}
                       </span>
                     </td>
 
                     {/* Daily Installment */}
-                    <td className="px-2 py-1.5 border border-slate-900 dark:border-slate-600 text-center font-black dir-ltr text-amber-800 dark:text-amber-300 text-xs sm:text-sm whitespace-nowrap">
+                    <td className="px-2 py-2 border border-slate-300 text-center font-black dir-ltr text-black text-xs sm:text-sm whitespace-nowrap">
                       {(c.dailyInstallment || 0).toLocaleString('en-US')}
                     </td>
 
                     {/* Purchase Price (سعر الشراء مضروب في العدد) */}
-                    <td className="px-2 py-1.5 border border-slate-900 dark:border-slate-600 text-center font-black dir-ltr text-rose-800 dark:text-rose-300 text-xs sm:text-sm whitespace-nowrap">
+                    <td className="px-2 py-2 border border-slate-300 text-center font-black dir-ltr text-black text-xs sm:text-sm whitespace-nowrap">
                       {pPrice > 0 ? (
                         <div>
                           <span>{pPrice.toLocaleString('en-US')}</span>
                           {qty > 1 && (
-                            <span className="block text-[10px] text-slate-500 dark:text-slate-400 font-semibold" dir="ltr">
+                            <span className="block text-[11px] text-black font-bold" dir="ltr">
                               ({unitPrice.toLocaleString('en-US')} × {qty})
                             </span>
                           )}
@@ -514,19 +531,19 @@ export const SalesBox: React.FC<SalesBoxProps> = ({
                     </td>
 
                     {/* Selling Price (سعر البيع) */}
-                    <td className="px-2 py-1.5 border border-slate-900 dark:border-slate-600 text-center font-black dir-ltr text-blue-900 dark:text-blue-300 text-xs sm:text-sm whitespace-nowrap">
+                    <td className="px-2 py-2 border border-slate-300 text-center font-black dir-ltr text-black text-xs sm:text-sm whitespace-nowrap">
                       {(c.totalPrice || 0).toLocaleString('en-US')}
                     </td>
 
                     {/* Customer List Added To */}
-                    <td className="px-2 py-1.5 border border-slate-900 dark:border-slate-600 text-center text-slate-800 dark:text-slate-200 font-bold text-xs whitespace-nowrap">
-                      <span className="inline-block px-1.5 py-0.5 rounded bg-blue-50 dark:bg-blue-950/80 text-blue-800 dark:text-blue-300 font-extrabold border border-blue-200 dark:border-blue-800">
+                    <td className="px-2 py-2 border border-slate-300 text-center text-black font-black text-xs sm:text-sm whitespace-nowrap">
+                      <span className="inline-block px-2 py-0.5 rounded bg-slate-100 text-black font-black border border-slate-300">
                         {listName}
                       </span>
                     </td>
 
                     {/* Seller / Representative */}
-                    <td className="px-2 py-1.5 border border-slate-900 dark:border-slate-600 text-center text-slate-800 dark:text-slate-300 font-bold text-xs whitespace-nowrap">
+                    <td className="px-2 py-2 border border-slate-300 text-center text-black font-black text-xs sm:text-sm whitespace-nowrap">
                       {c.repName || 'غير محدد'}
                     </td>
                   </tr>
@@ -537,24 +554,24 @@ export const SalesBox: React.FC<SalesBoxProps> = ({
 
           {/* Frozen Summary Footer Row */}
           {filteredSales.length > 0 && (
-            <tfoot className="sticky bottom-0 z-20 bg-slate-200 font-black text-slate-900 border-t-2 border-slate-400 shadow-md">
+            <tfoot className="sticky bottom-0 z-20 bg-slate-200 font-black text-black border-t-2 border-slate-400 shadow-md print:static">
               <tr>
-                <td colSpan={3} className="sticky bottom-0 z-20 bg-slate-200 px-2.5 py-2 border border-slate-300 text-right font-black text-xs sm:text-sm">
+                <td colSpan={3} className="sticky bottom-0 z-20 bg-slate-200 px-2.5 py-2.5 border border-slate-300 text-right font-black text-xs sm:text-sm text-black print:static">
                   {isAr ? 'الإجمالي للفترة المحددة' : 'Period Totals'}
                 </td>
-                <td className="sticky bottom-0 z-20 bg-slate-200 px-2 py-2 border border-slate-300 text-center font-black text-xs sm:text-sm whitespace-nowrap text-blue-950">
+                <td className="sticky bottom-0 z-20 bg-slate-200 px-2 py-2.5 border border-slate-300 text-center font-black text-xs sm:text-sm whitespace-nowrap text-black print:static">
                   {isAr ? `مجموع العدد: ${totals.totalQty} جهاز` : `Total Qty: ${totals.totalQty}`}
                 </td>
-                <td className="sticky bottom-0 z-20 bg-slate-200 px-2 py-2 border border-slate-300 text-center font-black dir-ltr text-amber-900 text-xs sm:text-sm whitespace-nowrap">
+                <td className="sticky bottom-0 z-20 bg-slate-200 px-2 py-2.5 border border-slate-300 text-center font-black dir-ltr text-black text-xs sm:text-sm whitespace-nowrap print:static">
                   {totals.totalDailyInst.toLocaleString('en-US')}
                 </td>
-                <td className="sticky bottom-0 z-20 bg-slate-200 px-2 py-2 border border-slate-300 text-center font-black dir-ltr text-rose-900 text-xs sm:text-sm whitespace-nowrap">
+                <td className="sticky bottom-0 z-20 bg-slate-200 px-2 py-2.5 border border-slate-300 text-center font-black dir-ltr text-black text-xs sm:text-sm whitespace-nowrap print:static">
                   {totals.totalPurchase.toLocaleString('en-US')}
                 </td>
-                <td className="sticky bottom-0 z-20 bg-slate-200 px-2 py-2 border border-slate-300 text-center font-black dir-ltr text-blue-900 text-xs sm:text-sm whitespace-nowrap">
+                <td className="sticky bottom-0 z-20 bg-slate-200 px-2 py-2.5 border border-slate-300 text-center font-black dir-ltr text-black text-xs sm:text-sm whitespace-nowrap print:static">
                   {totals.totalSelling.toLocaleString('en-US')}
                 </td>
-                <td colSpan={2} className="sticky bottom-0 z-20 bg-slate-200 px-2.5 py-2 border border-slate-300 text-center font-black text-emerald-950 text-xs sm:text-sm whitespace-nowrap">
+                <td colSpan={2} className="sticky bottom-0 z-20 bg-slate-200 px-2.5 py-2.5 border border-slate-300 text-center font-black text-black text-xs sm:text-sm whitespace-nowrap print:static">
                   {isAr ? `الربح: ${totals.totalProfit.toLocaleString('en-US')} د.ع` : `Profit: ${totals.totalProfit.toLocaleString('en-US')}`}
                 </td>
               </tr>

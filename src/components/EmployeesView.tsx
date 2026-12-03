@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   Users,
   Plus,
@@ -22,6 +22,7 @@ import {
 import { Employee, EmployeeTransaction, Language, SalesRepresentative, CashFund } from '../types';
 import { ActionMenu } from './ActionMenu';
 import { hasDuplicateName, deduplicateEntitiesByName } from '../lib/nameHelpers';
+import { triggerA4PagePrint } from '../lib/bluetoothPrinter';
 
 interface EmployeesViewProps {
   employees: Employee[];
@@ -147,6 +148,7 @@ export const EmployeesView: React.FC<EmployeesViewProps> = ({
   const [editingTx, setEditingTx] = useState<EmployeeTransaction | null>(null);
   const [editTxAmount, setEditTxAmount] = useState<string>('');
   const [editTxNote, setEditTxNote] = useState<string>('');
+  const historyModalRef = useRef<HTMLDivElement>(null);
 
   // Keep modal employee objects synchronized with live employees prop (so debt balance updates automatically)
   useEffect(() => {
@@ -321,19 +323,36 @@ export const EmployeesView: React.FC<EmployeesViewProps> = ({
   const directLiveBalance = directEmp ? computeEmployeeDebtBalance(directEmp as Employee, transactions) : 0;
 
   return (
-    <div className="space-y-2.5 sm:space-y-3 dir-rtl pb-20 w-full max-w-full mx-auto">
-      {/* Compact Action Bar (Matched to dark slate-900 sidebar; search is in unified header) */}
+    <div className="space-y-2.5 sm:space-y-3 dir-rtl pb-20 print:pb-0 w-full max-w-full mx-auto bg-white text-black">
       {!isDirectSingleView && (
-        <div className="bg-slate-900 text-slate-100 rounded-2xl px-4 py-2.5 border border-slate-800 shadow-md flex flex-wrap items-center justify-between gap-2.5">
+        <div className="hidden print:block border-b-2 border-black pb-3 mb-3 text-black">
+          <div className="flex items-center justify-between">
+            <div>
+              <h2 className="text-lg font-black text-black">
+                {isAr ? 'سجل الموظفين والديون والسلف' : 'Employees & Debts Report'}
+              </h2>
+              <p className="text-xs font-bold text-black">
+                {isAr ? `عدد الموظفين: ${filteredEmployees.length} | إجمالي الديون: ${totalDebtsSum.toLocaleString('en-US')} د.ع` : `Employees: ${filteredEmployees.length} | Total Debts: ${totalDebtsSum.toLocaleString('en-US')} IQD`}
+              </p>
+            </div>
+            <div className="text-xs font-bold text-black dir-ltr">
+              {new Date().toLocaleDateString('en-GB')}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {!isDirectSingleView && (
+        <div className="bg-white text-black rounded-2xl px-4 py-3 border border-slate-300 shadow-xs flex flex-wrap items-center justify-between gap-2.5 print:hidden">
           <div className="flex items-center gap-2.5">
-            <div className="p-1.5 rounded-xl bg-slate-800 border border-slate-700 text-teal-400">
+            <div className="p-2 rounded-xl bg-teal-50 border border-teal-200 text-teal-700">
               <Users className="w-4 h-4" />
             </div>
-            <div className="flex items-center gap-2">
-              <h1 className="text-xs sm:text-sm font-black text-slate-100">
+            <div className="flex items-center gap-2 flex-wrap">
+              <h1 className="text-sm sm:text-base font-black text-black">
                 {isAr ? 'صندوق وسجل الديون والسلف' : 'Employees & Reps Debts'}
               </h1>
-              <span className="px-2 py-0.5 rounded-lg bg-slate-800 border border-slate-700 text-amber-300 text-xs font-black dir-ltr">
+              <span className="px-2.5 py-0.5 rounded-lg bg-amber-50 border border-amber-300 text-black text-xs sm:text-sm font-black dir-ltr">
                 {totalDebtsSum.toLocaleString('en-US')} د.ع
               </span>
             </div>
@@ -348,7 +367,7 @@ export const EmployeesView: React.FC<EmployeesViewProps> = ({
                     onDeleteAllEmployees();
                   }
                 }}
-                className="px-2.5 py-1.5 rounded-xl bg-rose-950/70 hover:bg-rose-900 border border-rose-800 text-rose-200 font-bold text-xs flex items-center justify-center gap-1.5 shadow-xs transition-all whitespace-nowrap cursor-pointer"
+                className="px-2.5 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 border border-rose-300 text-rose-800 font-black text-xs flex items-center justify-center gap-1.5 shadow-2xs transition-all whitespace-nowrap cursor-pointer"
                 title={isAr ? 'حذف وتصفير جميع الموظفين المحفوظين محلياً وبالسيرفر' : 'Delete all employees offline and server'}
               >
                 <Trash2 className="w-3.5 h-3.5" />
@@ -360,7 +379,7 @@ export const EmployeesView: React.FC<EmployeesViewProps> = ({
               <button
                 onClick={handleSyncDebtClick}
                 disabled={isSyncingDebt}
-                className="px-2.5 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-100 font-bold text-xs flex items-center justify-center gap-1.5 shadow-xs transition-all whitespace-nowrap disabled:opacity-50 cursor-pointer"
+                className="px-2.5 py-1.5 rounded-xl bg-white hover:bg-slate-100 border border-slate-300 text-black font-black text-xs flex items-center justify-center gap-1.5 shadow-2xs transition-all whitespace-nowrap disabled:opacity-50 cursor-pointer"
                 title={isAr ? 'إعادة احتساب ومطابقة أرصدة الديون من سجل العمليات' : 'Recalculate & sync debt balances from history'}
               >
                 <RefreshCw className={`w-3.5 h-3.5 ${isSyncingDebt ? 'animate-spin' : ''}`} />
@@ -370,17 +389,17 @@ export const EmployeesView: React.FC<EmployeesViewProps> = ({
 
             <button
               type="button"
-              onClick={() => window.print()}
-              className="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-900 border border-slate-300 font-bold text-xs flex items-center justify-center gap-1.5 shadow-xs transition-all whitespace-nowrap cursor-pointer"
+              onClick={() => triggerA4PagePrint()}
+              className="px-3 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-black text-xs flex items-center justify-center gap-1.5 shadow-xs transition-all whitespace-nowrap cursor-pointer"
             >
               <Printer className="w-3.5 h-3.5" />
-              <span>{isAr ? 'طباعة' : 'Print'}</span>
+              <span>{isAr ? 'طباعة A4' : 'Print A4'}</span>
             </button>
 
             {isAdmin && (
               <button
                 onClick={() => handleOpenEmpModal()}
-                className="px-3 py-1.5 rounded-xl bg-teal-600 hover:bg-teal-700 text-white font-bold text-xs flex items-center justify-center gap-1 shadow-xs transition-all whitespace-nowrap cursor-pointer"
+                className="px-3 py-1.5 rounded-xl bg-teal-600 hover:bg-teal-700 text-white font-black text-xs flex items-center justify-center gap-1 shadow-xs transition-all whitespace-nowrap cursor-pointer"
               >
                 <Plus className="w-3.5 h-3.5" />
                 <span>{isAr ? 'إضافة موظف' : 'Add Employee'}</span>
@@ -390,47 +409,45 @@ export const EmployeesView: React.FC<EmployeesViewProps> = ({
         </div>
       )}
 
-      {/* Direct History View for Representative (Immediate Access - Name, Debt, and Count on ONE Line) */}
+      {/* Direct History View for Representative */}
       {isDirectSingleView && directEmp ? (
         <div className="space-y-2.5 sm:space-y-3 w-full">
-          {/* Direct Summary Card - Sticky Unified Dark Slate-900 Row */}
-          <div className="sticky top-14 z-30 bg-slate-900 text-slate-100 rounded-2xl p-2.5 sm:p-3.5 border border-slate-800 shadow-md flex items-center justify-between gap-2 w-full">
-            {/* Right: Avatar, Name, Role badge & phone */}
-            <div className="flex items-center gap-2 sm:gap-3 min-w-0 truncate">
-              <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-slate-800 border border-slate-700 text-teal-400 font-black text-xs sm:text-sm flex items-center justify-center shrink-0 shadow-2xs">
+          {/* Direct Summary Card - Clean White & Black */}
+          <div className="sticky top-14 z-30 print:static bg-white text-black rounded-2xl p-3 sm:p-3.5 border border-slate-300 shadow-xs flex flex-wrap items-center justify-between gap-2 w-full">
+            <div className="flex items-center gap-2.5 sm:gap-3 min-w-0 truncate">
+              <div className="w-9 h-9 rounded-xl bg-teal-50 border border-teal-200 text-teal-800 font-black text-sm flex items-center justify-center shrink-0">
                 {directEmp.name?.charAt(0) || 'م'}
               </div>
               <div className="min-w-0 truncate">
                 <div className="flex items-center gap-1.5 truncate">
-                  <span className="text-xs sm:text-sm font-black text-slate-100 truncate">{directEmp.name}</span>
-                  <span className="text-[9px] sm:text-[10px] bg-slate-800 text-teal-300 px-1.5 sm:px-2 py-0.5 rounded-full border border-slate-700 font-black shrink-0">
+                  <span className="text-sm sm:text-base font-black text-black truncate">{directEmp.name}</span>
+                  <span className="text-[10px] sm:text-xs bg-teal-50 text-teal-800 px-2 py-0.5 rounded-full border border-teal-200 font-black shrink-0">
                     {currentRep?.role === 'supervisor' ? (isAr ? 'مسؤول' : 'Supervisor') : (isAr ? 'مندوب' : 'Rep')}
                   </span>
                 </div>
                 {'phone' in directEmp && directEmp.phone && (
-                  <p className="text-[10px] sm:text-[11px] text-slate-400 font-mono dir-ltr truncate">
+                  <p className="text-xs text-black font-mono font-bold dir-ltr truncate">
                     {(directEmp as any).phone}
                   </p>
                 )}
               </div>
             </div>
 
-            {/* Left: Debt Balance & Transactions Count & Refresh on the SAME line */}
-            <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-              <div className="bg-slate-800 px-2 sm:px-3 py-1 sm:py-1.5 rounded-xl border border-slate-700 text-right shrink-0">
-                <span className="text-[9px] sm:text-[10px] font-bold text-amber-400 block leading-tight">
+            <div className="flex items-center gap-1.5 sm:gap-2 shrink-0 flex-wrap">
+              <div className="bg-amber-50 px-2.5 sm:px-3 py-1 sm:py-1.5 rounded-xl border border-amber-300 text-right shrink-0">
+                <span className="text-[10px] font-black text-black block leading-tight">
                   {isAr ? 'رصيد الدين:' : 'Debt:'}
                 </span>
-                <span className="text-[11px] sm:text-xs md:text-sm font-black text-amber-300 whitespace-nowrap">
+                <span className="text-xs sm:text-sm font-black text-black whitespace-nowrap">
                   {directLiveBalance.toLocaleString('en-US')} {isAr ? 'د.ع' : 'IQD'}
                 </span>
               </div>
 
-              <div className="bg-slate-800 px-2 sm:px-3 py-1 sm:py-1.5 rounded-xl border border-slate-700 text-right shrink-0">
-                <span className="text-[9px] sm:text-[10px] font-bold text-teal-400 block leading-tight">
+              <div className="bg-slate-50 px-2.5 sm:px-3 py-1 sm:py-1.5 rounded-xl border border-slate-300 text-right shrink-0">
+                <span className="text-[10px] font-black text-black block leading-tight">
                   {isAr ? 'الحركات:' : 'Txs:'}
                 </span>
-                <span className="text-[11px] sm:text-xs md:text-sm font-black text-slate-100 whitespace-nowrap">
+                <span className="text-xs sm:text-sm font-black text-black whitespace-nowrap">
                   {directTxs.length} {isAr ? 'حركة' : ''}
                 </span>
               </div>
@@ -440,65 +457,73 @@ export const EmployeesView: React.FC<EmployeesViewProps> = ({
                   type="button"
                   onClick={handleSyncDebtClick}
                   disabled={isSyncingDebt}
-                  className="p-1.5 sm:p-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 font-bold text-xs flex items-center justify-center shadow-2xs transition-all shrink-0 cursor-pointer disabled:opacity-50"
+                  className="p-2 rounded-xl bg-white hover:bg-slate-100 border border-slate-300 text-black font-bold text-xs flex items-center justify-center shadow-2xs transition-all shrink-0 cursor-pointer disabled:opacity-50 print:hidden"
                   title={isAr ? 'تحديث ومطابقة رصيد الدين' : 'Sync Debt'}
                 >
                   <RefreshCw className={`w-3.5 h-3.5 ${isSyncingDebt ? 'animate-spin' : ''}`} />
                 </button>
               )}
+
+              <button
+                type="button"
+                onClick={() => triggerA4PagePrint()}
+                className="px-3 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-black text-xs flex items-center gap-1.5 shadow-2xs transition-all shrink-0 cursor-pointer print:hidden"
+              >
+                <Printer className="w-3.5 h-3.5" />
+                <span>{isAr ? 'طباعة A4' : 'Print A4'}</span>
+              </button>
             </div>
           </div>
 
-          {/* Direct Transaction Table (Wide & Responsive) */}
-          <div className="bg-white rounded-2xl p-4 border border-slate-200 shadow-xs space-y-3">
-            <div className="flex items-center justify-between border-b border-slate-200 pb-2.5">
+          <div className="bg-white rounded-2xl p-4 border border-slate-300 shadow-xs space-y-3 print:border-0 print:p-0 print:shadow-none">
+            <div className="flex items-center justify-between border-b border-slate-300 pb-2.5">
               <div className="flex items-center gap-2">
-                <ReceiptText className="w-4 h-4 text-teal-600" />
-                <h3 className="text-xs sm:text-sm font-black text-slate-900">
+                <ReceiptText className="w-4 h-4 text-teal-700" />
+                <h3 className="text-sm sm:text-base font-black text-black">
                   {isAr ? 'سجل حركات السلف والديون' : 'Debts & Loans History'}
                 </h3>
               </div>
-              <span className="text-xs font-bold text-slate-500">
+              <span className="text-xs sm:text-sm font-black text-black">
                 {directTxs.length} {isAr ? 'سجل مقيد' : 'records'}
               </span>
             </div>
 
             {directTxs.length > 0 ? (
-              <div className="overflow-x-auto rounded-xl border border-slate-300 shadow-2xs bg-white">
-                <table className="w-full text-center text-xs border-collapse border border-slate-300">
+              <div className="overflow-x-auto print:overflow-visible rounded-xl border border-slate-300 shadow-2xs bg-white">
+                <table className="w-full text-center text-xs sm:text-sm border-collapse border border-slate-300">
                   <thead>
-                    <tr className="bg-slate-100 text-slate-900 font-black">
+                    <tr className="bg-slate-100 text-black font-black">
                       <th className="border border-slate-300 py-2.5 px-3">{isAr ? 'نوع الحركة' : 'Type'}</th>
                       <th className="border border-slate-300 py-2.5 px-3">{isAr ? 'المبلغ' : 'Amount'}</th>
                       <th className="border border-slate-300 py-2.5 px-3">{isAr ? 'التاريخ' : 'Date'}</th>
                       <th className="border border-slate-300 py-2.5 px-3">{isAr ? 'التفاصيل / الملاحظة' : 'Details'}</th>
                     </tr>
                   </thead>
-                  <tbody className="font-semibold text-slate-800 bg-white">
+                  <tbody className="font-bold text-black bg-white">
                     {directTxs.map((tx) => {
                       const isLoan = tx.type === 'loan';
                       return (
-                        <tr key={tx.id} className="hover:bg-slate-50 dark:hover:bg-slate-900/40 transition-colors">
-                          <td className="border border-slate-200 dark:border-slate-700 py-2 px-3">
+                        <tr key={tx.id} className="hover:bg-slate-50 transition-colors">
+                          <td className="border border-slate-300 py-2.5 px-3">
                             <span
-                              className={`inline-block font-extrabold px-2.5 py-0.5 rounded-full text-[10px] ${
+                              className={`inline-block font-black px-2.5 py-0.5 rounded-full text-xs ${
                                 isLoan
-                                  ? 'bg-rose-100 dark:bg-rose-950 text-rose-800 dark:text-rose-200'
-                                  : 'bg-emerald-100 dark:bg-emerald-950 text-emerald-800 dark:text-emerald-200'
+                                  ? 'bg-rose-100 text-rose-900 border border-rose-200'
+                                  : 'bg-emerald-100 text-emerald-900 border border-emerald-200'
                               }`}
                             >
                               {isLoan ? (isAr ? 'دين (سلفة)' : 'Loan') : (isAr ? 'راجع دين' : 'Repaid')}
                             </span>
                           </td>
-                          <td className="border border-slate-200 dark:border-slate-700 py-2 px-3 font-black text-xs dir-ltr text-center">
-                            <span className={isLoan ? 'text-rose-600 dark:text-rose-400' : 'text-emerald-600 dark:text-emerald-400'}>
+                          <td className="border border-slate-300 py-2.5 px-3 font-black text-xs sm:text-sm dir-ltr text-center">
+                            <span className={isLoan ? 'text-rose-700' : 'text-emerald-700'}>
                               {isLoan ? '+' : '-'}{tx.amount.toLocaleString('en-US')} د.ع
                             </span>
                           </td>
-                          <td className="border border-slate-200 dark:border-slate-700 py-2 px-3 text-slate-600 dark:text-slate-300 text-xs font-mono font-bold dir-rtl text-center whitespace-nowrap">
+                          <td className="border border-slate-300 py-2.5 px-3 text-black text-xs sm:text-sm font-mono font-bold dir-rtl text-center whitespace-nowrap">
                             {formatDebtDate(tx.createdAt)}
                           </td>
-                          <td className="border border-slate-200 dark:border-slate-700 py-2 px-3 text-slate-600 dark:text-slate-300 text-right">
+                          <td className="border border-slate-300 py-2.5 px-3 text-black font-bold text-right">
                             {tx.notes || (isLoan ? (isAr ? 'تسجيل سلفة دين' : 'Loan issued') : (isAr ? 'سداد سلفة دين' : 'Loan repaid'))}
                           </td>
                         </tr>
@@ -508,7 +533,7 @@ export const EmployeesView: React.FC<EmployeesViewProps> = ({
                 </table>
               </div>
             ) : (
-              <div className="p-8 text-center text-slate-400 text-xs font-bold bg-slate-50 dark:bg-slate-900/40 rounded-2xl border border-dashed border-slate-200 dark:border-slate-700">
+              <div className="p-8 text-center text-black text-sm font-bold bg-slate-50 rounded-2xl border border-dashed border-slate-300">
                 {isAr ? 'لا توجد حركات ديون أو سلف مسجلة حالياً' : 'No debt or loan records found'}
               </div>
             )}
@@ -526,31 +551,30 @@ export const EmployeesView: React.FC<EmployeesViewProps> = ({
               return (
                 <div
                   key={emp.id}
-                  className="bg-white rounded-2xl p-3.5 border border-slate-200 shadow-xs hover:border-teal-300 transition-all"
+                  className="bg-white rounded-2xl p-3.5 border border-slate-300 shadow-xs hover:border-teal-400 transition-all print:break-inside-avoid"
                 >
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                    {/* Employee Details */}
                     <div className="flex items-start gap-3 min-w-0 flex-1">
-                      <div className="w-9 h-9 rounded-2xl bg-teal-50 dark:bg-teal-950/60 text-teal-600 dark:text-teal-400 font-black text-sm flex items-center justify-center shrink-0 mt-0.5">
+                      <div className="w-10 h-10 rounded-2xl bg-teal-50 border border-teal-200 text-teal-800 font-black text-base flex items-center justify-center shrink-0 mt-0.5">
                         {emp.name.charAt(0)}
                       </div>
                       <div className="min-w-0 flex-1">
-                        <h3 className="text-sm font-black text-slate-900 dark:text-slate-100 flex flex-wrap items-center gap-1.5 leading-snug">
+                        <h3 className="text-sm sm:text-base font-black text-black flex flex-wrap items-center gap-2 leading-snug">
                           <span className="break-words">{emp.name}</span>
                           {emp.isRep && (
-                            <span className="text-[10px] bg-teal-100 dark:bg-teal-950/80 text-teal-700 dark:text-teal-300 px-2 py-0.5 rounded-full border border-teal-200 dark:border-teal-800 whitespace-nowrap">
+                            <span className="text-[11px] bg-teal-50 text-teal-800 px-2 py-0.5 rounded-full border border-teal-200 whitespace-nowrap font-black">
                               {isAr ? 'مندوب / محصل' : 'Rep'}
                             </span>
                           )}
                         </h3>
-                        <div className="flex flex-wrap items-center gap-2.5 text-xs text-slate-500 dark:text-slate-400 font-medium mt-0.5">
+                        <div className="flex flex-wrap items-center gap-3 text-xs sm:text-sm text-black font-bold mt-1">
                           <span className="flex items-center gap-1 break-words">
-                            <Briefcase className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                            <Briefcase className="w-3.5 h-3.5 text-slate-600 shrink-0" />
                             {emp.position || (isAr ? 'موظف' : 'Staff')}
                           </span>
-                          {emp.phone && <span className="font-mono dir-ltr">{emp.phone}</span>}
+                          {emp.phone && <span className="font-mono dir-ltr text-black">{emp.phone}</span>}
                           {emp.salary > 0 && (
-                            <span className="whitespace-nowrap">
+                            <span className="whitespace-nowrap text-black">
                               {isAr ? 'الراتب:' : 'Salary:'} {emp.salary.toLocaleString('en-US')} د.ع
                             </span>
                           )}
@@ -558,19 +582,17 @@ export const EmployeesView: React.FC<EmployeesViewProps> = ({
                       </div>
                     </div>
 
-                    {/* Right Balance & Action Buttons */}
-                    <div className="flex flex-wrap items-center justify-between sm:justify-end gap-2 pt-2 sm:pt-0 border-t sm:border-0 border-slate-100 dark:border-slate-700/60">
-                      {/* Current Debt Badge */}
-                      <div className="bg-amber-50 dark:bg-amber-950/40 px-2.5 py-1 rounded-xl border border-amber-200/80 dark:border-amber-800 text-right">
-                        <span className="text-[10px] font-bold text-amber-700 dark:text-amber-300 block leading-tight">
+                    <div className="flex flex-wrap items-center justify-between sm:justify-end gap-2 pt-2 sm:pt-0 border-t sm:border-0 border-slate-200">
+                      <div className="bg-amber-50 px-3 py-1.5 rounded-xl border border-amber-300 text-right">
+                        <span className="text-[11px] font-black text-black block leading-tight">
                           {isAr ? 'رصيد الدين:' : 'Debt Balance:'}
                         </span>
-                        <span className="text-xs font-black text-amber-800 dark:text-amber-200">
+                        <span className="text-xs sm:text-sm font-black text-black">
                           {liveDebtBalance.toLocaleString('en-US')} د.ع
                         </span>
                       </div>
 
-                      {/* Actions */}
+                      <div className="flex items-center gap-1.5 flex-wrap print:hidden">
                         {isAdmin && (
                           <>
                             <button
@@ -595,15 +617,14 @@ export const EmployeesView: React.FC<EmployeesViewProps> = ({
                           </>
                         )}
 
-                        {/* History / Details Modal Button */}
                         <button
                           onClick={() => setSelectedEmpForHistory(emp)}
-                          className="px-2.5 py-1.5 rounded-xl bg-blue-50 hover:bg-blue-100 dark:bg-blue-950/60 dark:hover:bg-blue-900 border border-blue-200 dark:border-blue-800 text-blue-700 dark:text-blue-300 font-black text-xs transition-colors flex items-center gap-1.5 shadow-2xs"
+                          className="px-2.5 py-1.5 rounded-xl bg-blue-50 hover:bg-blue-100 border border-blue-300 text-blue-900 font-black text-xs transition-colors flex items-center gap-1.5 shadow-2xs cursor-pointer"
                           title={isAr ? 'سجل السلف والديون' : 'History'}
                         >
                           <ReceiptText className="w-3.5 h-3.5" />
                           <span>{isAr ? 'السجل' : 'Log'}</span>
-                          <span className="px-1.5 py-0.2 rounded-full bg-blue-200 dark:bg-blue-800 text-[10px]">
+                          <span className="px-1.5 py-0.2 rounded-full bg-blue-200 text-black text-[10px]">
                             {empTxs.length}
                           </span>
                         </button>
@@ -614,11 +635,11 @@ export const EmployeesView: React.FC<EmployeesViewProps> = ({
                               <button
                                 type="button"
                                 onClick={() => {
-                                  if (confirm(isAr ? `هل أنت تأكد من حذف الموظف "${emp.name}"؟` : 'Delete employee?')) {
+                                  if (confirm(isAr ? `هل أنت متأكد من حذف الموظف "${emp.name}"؟` : 'Delete employee?')) {
                                     onDeleteEmployee(emp.id);
                                   }
                                 }}
-                                className="p-1.5 rounded-lg hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-950/40 text-slate-400 dark:text-slate-500 transition-colors"
+                                className="p-1.5 rounded-lg hover:bg-rose-50 text-rose-700 border border-slate-200 transition-colors cursor-pointer"
                                 title={isAr ? 'حذف الموظف' : 'Delete'}
                               >
                                 <Trash2 className="w-4 h-4" />
@@ -628,7 +649,7 @@ export const EmployeesView: React.FC<EmployeesViewProps> = ({
                               isAr={isAr}
                               onEdit={canEdit ? () => handleOpenEmpModal(emp) : undefined}
                               onDelete={canDelete ? () => {
-                                if (confirm(isAr ? `هل أنت تأكد من حذف الموظف "${emp.name}"؟` : 'Delete employee?')) {
+                                if (confirm(isAr ? `هل أنت متأكد من حذف الموظف "${emp.name}"؟` : 'Delete employee?')) {
                                   onDeleteEmployee(emp.id);
                                 }
                               } : undefined}
@@ -638,14 +659,15 @@ export const EmployeesView: React.FC<EmployeesViewProps> = ({
                       </div>
                     </div>
                   </div>
-                );
-              })}
+                </div>
+              );
+            })}
           </div>
 
           {filteredEmployees.length === 0 && (
-            <div className="bg-white rounded-2xl p-8 border border-slate-200 text-center space-y-2 shadow-xs">
-              <Users className="w-10 h-10 text-slate-400 mx-auto" />
-              <p className="text-sm font-bold text-slate-600">
+            <div className="bg-white rounded-2xl p-8 border border-slate-300 text-center space-y-2 shadow-xs">
+              <Users className="w-10 h-10 text-slate-600 mx-auto" />
+              <p className="text-sm font-black text-black">
                 {effectiveSearch
                   ? (isAr ? 'لا توجد نتائج مطابقة لبحثك' : 'No matching employees found')
                   : (isAr ? 'لا يوجد أي موظفين حالياً - القائمة فارغة تماماً' : 'No employees currently registered')}
@@ -663,72 +685,103 @@ export const EmployeesView: React.FC<EmployeesViewProps> = ({
         const empRepaidTotal = empTxs.filter((t) => t.type !== 'loan').reduce((s, t) => s + (Number(t.amount) || 0), 0);
 
         return (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-slate-950/75 backdrop-blur-sm animate-in fade-in duration-200 dir-rtl">
-            <div className="bg-white rounded-3xl w-full max-w-5xl sm:max-w-6xl xl:max-w-7xl shadow-2xl border border-slate-200 flex flex-col max-h-[92vh] overflow-hidden">
-              <div className="flex items-center justify-between border-b border-slate-800 bg-slate-900 text-slate-100 px-4 sm:px-5 py-3 shrink-0">
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-slate-950/75 backdrop-blur-sm animate-in fade-in duration-200 dir-rtl print:static print:p-0 print:bg-white">
+            <div
+              ref={historyModalRef}
+              className="bg-white rounded-3xl w-full max-w-5xl sm:max-w-6xl xl:max-w-7xl shadow-2xl border border-slate-300 flex flex-col max-h-[92vh] overflow-hidden print:max-h-none print:h-auto print:overflow-visible print:rounded-none print:shadow-none print:border-0"
+            >
+              <div className="flex items-center justify-between border-b border-slate-300 bg-white text-black px-4 sm:px-5 py-3 shrink-0 print:hidden">
                 <div className="flex items-center gap-2">
-                  <div className="p-1.5 rounded-xl bg-slate-800 border border-slate-700 text-teal-400">
+                  <div className="p-1.5 rounded-xl bg-teal-50 border border-teal-200 text-teal-700">
                     <ReceiptText className="w-4 h-4" />
                   </div>
-                  <h3 className="text-sm sm:text-base font-black text-slate-100">
+                  <h3 className="text-sm sm:text-base font-black text-black">
                     {isAr ? `سجل الديون والمسددات: ${selectedEmpForHistory.name}` : `Debt History: ${selectedEmpForHistory.name}`}
                   </h3>
                 </div>
-                <button
-                  onClick={() => setSelectedEmpForHistory(null)}
-                  className="p-1.5 rounded-xl bg-slate-800 border border-slate-700 text-slate-300 hover:text-white hover:bg-slate-700 cursor-pointer"
-                >
-                  <X className="w-4 h-4" />
-                </button>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => triggerA4PagePrint(historyModalRef.current)}
+                    className="px-3 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-black text-xs flex items-center gap-1.5 shadow-xs transition-all cursor-pointer"
+                  >
+                    <Printer className="w-3.5 h-3.5" />
+                    <span>{isAr ? 'طباعة A4' : 'Print A4'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedEmpForHistory(null)}
+                    className="p-1.5 rounded-xl bg-white border border-slate-300 text-black hover:bg-slate-100 cursor-pointer"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
               </div>
 
-              <div className="p-4 sm:p-5 overflow-y-auto flex-1 bg-white">
-              {/* Grid-lined Table */}
+              <div className="p-4 sm:p-5 overflow-y-auto flex-1 bg-white print:overflow-visible print:p-2">
+                <div className="hidden print:block border-b-2 border-black pb-3 mb-3 text-black">
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <h2 className="text-lg font-black text-black">
+                        {isAr ? `سجل الديون والمسددات: ${selectedEmpForHistory.name}` : `Debt History: ${selectedEmpForHistory.name}`}
+                      </h2>
+                      <p className="text-xs font-bold text-black">
+                        {isAr
+                          ? `مجموع السلف: ${empLoansTotal.toLocaleString('en-US')} د.ع | مجموع الراجع: ${empRepaidTotal.toLocaleString('en-US')} د.ع | رصيد الدين: ${liveCurrentBalance.toLocaleString('en-US')} د.ع`
+                          : `Loans: ${empLoansTotal.toLocaleString('en-US')} | Repaid: ${empRepaidTotal.toLocaleString('en-US')} | Balance: ${liveCurrentBalance.toLocaleString('en-US')}`}
+                      </p>
+                    </div>
+                    <div className="text-xs font-bold text-black dir-ltr">
+                      {new Date().toLocaleDateString('en-GB')}
+                    </div>
+                  </div>
+                </div>
+
               {empTxs.length > 0 ? (
-                <div className="overflow-x-auto rounded-xl border border-slate-300 shadow-2xs bg-white">
-                  <table className="w-full text-center text-xs border-collapse border border-slate-300">
+                <div className="overflow-x-auto print:overflow-visible rounded-xl border border-slate-300 shadow-2xs bg-white">
+                  <table className="w-full text-center text-xs sm:text-sm border-collapse border border-slate-300">
                     <thead>
-                      <tr className="bg-slate-100 text-slate-900 font-black">
+                      <tr className="bg-slate-100 text-black font-black">
                         <th className="border border-slate-300 py-2.5 px-3">{isAr ? 'نوع الدين' : 'Type'}</th>
                         <th className="border border-slate-300 py-2.5 px-3">{isAr ? 'المبلغ' : 'Amount'}</th>
                         <th className="border border-slate-300 py-2.5 px-3">{isAr ? 'التاريخ' : 'Date'}</th>
                         <th className="border border-slate-300 py-2.5 px-3">{isAr ? 'التفاصيل / الملاحظة' : 'Details'}</th>
-                        {isAdmin && (
-                          <th className="border border-slate-300 py-2.5 px-3">
+                        {(canEdit || canDelete) && (
+                          <th className="border border-slate-300 py-2.5 px-3 print:hidden">
                             {isAr ? 'إجراءات' : 'Actions'}
                           </th>
                         )}
                       </tr>
                     </thead>
-                    <tbody className="font-semibold text-slate-800 bg-white">
+                    <tbody className="font-bold text-black bg-white">
                       {empTxs.map((tx) => {
                         const isLoan = tx.type === 'loan';
                         return (
-                          <tr key={tx.id} className="hover:bg-slate-50 dark:hover:bg-slate-900/40 transition-colors">
-                            <td className="border border-slate-200 dark:border-slate-700 py-2 px-3">
+                          <tr key={tx.id} className="hover:bg-slate-50 transition-colors">
+                            <td className="border border-slate-300 py-2.5 px-3">
                               <span
-                                className={`inline-block font-extrabold px-2.5 py-0.5 rounded-full text-[10px] ${
+                                className={`inline-block font-black px-2.5 py-0.5 rounded-full text-xs ${
                                   isLoan
-                                    ? 'bg-rose-100 dark:bg-rose-950 text-rose-800 dark:text-rose-200'
-                                    : 'bg-emerald-100 dark:bg-emerald-950 text-emerald-800 dark:text-emerald-200'
+                                    ? 'bg-rose-100 text-rose-900 border border-rose-200'
+                                    : 'bg-emerald-100 text-emerald-900 border border-emerald-200'
                                 }`}
                               >
                                 {isLoan ? (isAr ? 'دين (سلفة)' : 'Loan') : (isAr ? 'راجع دين' : 'Repaid')}
                               </span>
                             </td>
-                            <td className="border border-slate-200 dark:border-slate-700 py-2 px-3 font-black text-xs dir-ltr text-center">
-                              <span className={isLoan ? 'text-rose-600 dark:text-rose-400' : 'text-emerald-600 dark:text-emerald-400'}>
+                            <td className="border border-slate-300 py-2.5 px-3 font-black text-xs sm:text-sm dir-ltr text-center">
+                              <span className={isLoan ? 'text-rose-700' : 'text-emerald-700'}>
                                 {isLoan ? '+' : '-'}{tx.amount.toLocaleString('en-US')} د.ع
                               </span>
                             </td>
-                            <td className="border border-slate-200 dark:border-slate-700 py-2 px-3 text-slate-600 dark:text-slate-300 text-xs font-mono font-bold dir-rtl text-center whitespace-nowrap">
+                            <td className="border border-slate-300 py-2.5 px-3 text-black text-xs sm:text-sm font-mono font-bold dir-rtl text-center whitespace-nowrap">
                               {formatDebtDate(tx.createdAt)}
                             </td>
-                            <td className="border border-slate-200 dark:border-slate-700 py-2 px-3 text-slate-600 dark:text-slate-300 text-right">
+                            <td className="border border-slate-300 py-2.5 px-3 text-black font-bold text-right">
                               {tx.notes || (isLoan ? (isAr ? 'تسجيل سلفة دين' : 'Loan issued') : (isAr ? 'سداد سلفة دين' : 'Loan repaid'))}
                             </td>
                             {(canEdit || canDelete) && (
-                              <td className="border border-slate-200 dark:border-slate-700 py-2 px-3">
+                              <td className="border border-slate-300 py-2.5 px-3 print:hidden">
                                 <div className="flex items-center justify-center gap-1">
                                   {canEdit && (
                                     <button
@@ -738,7 +791,7 @@ export const EmployeesView: React.FC<EmployeesViewProps> = ({
                                         setEditTxAmount(tx.amount.toString());
                                         setEditTxNote(tx.notes || tx.note || '');
                                       }}
-                                      className="p-1.5 rounded-lg bg-blue-50 dark:bg-blue-950 text-blue-600 dark:text-blue-400 hover:bg-blue-100 transition-colors"
+                                      className="p-1.5 rounded-lg bg-blue-50 text-blue-700 border border-blue-200 hover:bg-blue-100 transition-colors cursor-pointer"
                                       title={isAr ? 'تعديل' : 'Edit'}
                                     >
                                       <Edit2 className="w-3.5 h-3.5" />
@@ -758,7 +811,7 @@ export const EmployeesView: React.FC<EmployeesViewProps> = ({
                                           onDeleteEmployeeTransaction?.(tx, selectedEmpForHistory);
                                         }
                                       }}
-                                      className="p-1.5 rounded-lg bg-rose-50 dark:bg-rose-950 text-rose-600 dark:text-rose-400 hover:bg-rose-100 transition-colors"
+                                      className="p-1.5 rounded-lg bg-rose-50 text-rose-700 border border-rose-200 hover:bg-rose-100 transition-colors cursor-pointer"
                                       title={isAr ? 'حذف' : 'Delete'}
                                     >
                                       <Trash2 className="w-3.5 h-3.5" />
@@ -774,32 +827,31 @@ export const EmployeesView: React.FC<EmployeesViewProps> = ({
                   </table>
                 </div>
               ) : (
-                <div className="p-8 text-center text-slate-400 text-xs font-bold bg-slate-50 dark:bg-slate-900/40 rounded-2xl">
+                <div className="p-8 text-center text-black text-sm font-bold bg-slate-50 rounded-2xl border border-dashed border-slate-300">
                   {isAr ? 'لا توجد ديون أو سلف سابقة لهذا الموظف' : 'No debt history for this employee'}
                 </div>
               )}
               </div>
 
-              {/* Pinned Bottom Totals Bar in Employee History Modal */}
-              <div className="px-4 sm:px-5 py-2.5 border-t border-slate-800 bg-slate-900/95 shrink-0 flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div className="px-4 sm:px-5 py-2.5 border-t border-slate-300 bg-white text-black shrink-0 flex flex-wrap items-center justify-between gap-2 text-xs sm:text-sm">
                 <div className="flex flex-wrap items-center gap-2">
-                  <div className="flex items-center gap-1.5 bg-slate-800 border border-slate-700 rounded-xl px-3 py-1.5">
-                    <span className="font-extrabold text-rose-400">{isAr ? 'مجموع السلف:' : 'Loans:'}</span>
-                    <span className="font-black text-rose-300 dir-ltr tabular-nums">{empLoansTotal.toLocaleString('en-US')} د.ع</span>
+                  <div className="flex items-center gap-1.5 bg-rose-50 border border-rose-200 rounded-xl px-3 py-1.5">
+                    <span className="font-black text-black">{isAr ? 'مجموع السلف:' : 'Loans:'}</span>
+                    <span className="font-black text-rose-700 dir-ltr tabular-nums">{empLoansTotal.toLocaleString('en-US')} د.ع</span>
                   </div>
-                  <div className="flex items-center gap-1.5 bg-slate-800 border border-slate-700 rounded-xl px-3 py-1.5">
-                    <span className="font-extrabold text-emerald-400">{isAr ? 'مجموع الراجع:' : 'Repaid:'}</span>
-                    <span className="font-black text-emerald-300 dir-ltr tabular-nums">{empRepaidTotal.toLocaleString('en-US')} د.ع</span>
+                  <div className="flex items-center gap-1.5 bg-emerald-50 border border-emerald-200 rounded-xl px-3 py-1.5">
+                    <span className="font-black text-black">{isAr ? 'مجموع الراجع:' : 'Repaid:'}</span>
+                    <span className="font-black text-emerald-700 dir-ltr tabular-nums">{empRepaidTotal.toLocaleString('en-US')} د.ع</span>
                   </div>
-                  <div className="flex items-center gap-1.5 bg-slate-800 border border-slate-700 rounded-xl px-3 py-1.5">
-                    <span className="font-extrabold text-amber-400">{isAr ? 'رصيد الدين:' : 'Balance:'}</span>
-                    <span className="font-black text-amber-300 dir-ltr tabular-nums">{liveCurrentBalance.toLocaleString('en-US')} د.ع</span>
+                  <div className="flex items-center gap-1.5 bg-amber-50 border border-amber-300 rounded-xl px-3 py-1.5">
+                    <span className="font-black text-black">{isAr ? 'رصيد الدين:' : 'Balance:'}</span>
+                    <span className="font-black text-black dir-ltr tabular-nums">{liveCurrentBalance.toLocaleString('en-US')} د.ع</span>
                   </div>
                 </div>
                 <button
                   type="button"
                   onClick={() => setSelectedEmpForHistory(null)}
-                  className="px-5 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-100 text-xs font-black transition-all cursor-pointer"
+                  className="px-5 py-1.5 rounded-xl bg-white hover:bg-slate-100 border border-slate-300 text-black text-xs font-black transition-all cursor-pointer print:hidden"
                 >
                   {isAr ? 'إغلاق' : 'Close'}
                 </button>
@@ -811,16 +863,16 @@ export const EmployeesView: React.FC<EmployeesViewProps> = ({
 
       {/* Edit Employee Transaction Modal */}
       {editingTx && selectedEmpForHistory && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-slate-900/60 backdrop-blur-sm animate-in fade-in duration-200 dir-rtl">
-          <div className="bg-white dark:bg-slate-800 rounded-3xl w-full max-w-xl sm:max-w-2xl p-6 shadow-2xl border border-slate-200 dark:border-slate-700 space-y-4">
-            <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-700 pb-3">
-              <h3 className="text-base font-extrabold text-slate-900 dark:text-slate-100 flex items-center gap-2">
-                <Edit2 className="w-5 h-5 text-blue-500" />
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-slate-900/60 backdrop-blur-sm animate-in fade-in duration-200 dir-rtl print:hidden">
+          <div className="bg-white text-black rounded-3xl w-full max-w-xl sm:max-w-2xl p-6 shadow-2xl border border-slate-300 space-y-4">
+            <div className="flex items-center justify-between border-b border-slate-200 pb-3">
+              <h3 className="text-base font-black text-black flex items-center gap-2">
+                <Edit2 className="w-5 h-5 text-blue-600" />
                 <span>{isAr ? 'تعديل حركة الدين' : 'Edit Debt Transaction'}</span>
               </h3>
               <button
                 onClick={() => setEditingTx(null)}
-                className="p-1 text-slate-400 hover:text-slate-600"
+                className="p-1 text-black hover:bg-slate-100 rounded-lg cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
@@ -839,30 +891,30 @@ export const EmployeesView: React.FC<EmployeesViewProps> = ({
                 );
                 setEditingTx(null);
               }}
-              className="space-y-3 text-xs"
+              className="space-y-3 text-xs sm:text-sm"
             >
               <div>
-                <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
+                <label className="block font-black text-black mb-1">
                   {isAr ? 'المبلغ (د.ع) *' : 'Amount (IQD) *'}
                 </label>
                 <input
                   type="number"
                   value={editTxAmount}
                   onChange={(e) => setEditTxAmount(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-700 text-slate-900 dark:text-white font-bold"
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-black font-black"
                   required
                 />
               </div>
 
               <div>
-                <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
+                <label className="block font-black text-black mb-1">
                   {isAr ? 'الملاحظة / التفاصيل' : 'Note / Details'}
                 </label>
                 <input
                   type="text"
                   value={editTxNote}
                   onChange={(e) => setEditTxNote(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-700 text-slate-900 dark:text-white font-bold"
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-black font-bold"
                 />
               </div>
 
@@ -870,13 +922,13 @@ export const EmployeesView: React.FC<EmployeesViewProps> = ({
                 <button
                   type="button"
                   onClick={() => setEditingTx(null)}
-                  className="px-4 py-2 rounded-xl bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-200 font-bold"
+                  className="px-4 py-2 rounded-xl bg-slate-100 border border-slate-300 text-black font-bold cursor-pointer"
                 >
                   {isAr ? 'إلغاء' : 'Cancel'}
                 </button>
                 <button
                   type="submit"
-                  className="px-5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-extrabold shadow-md"
+                  className="px-5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-black shadow-md cursor-pointer"
                 >
                   {isAr ? 'حفظ التعديلات' : 'Save Changes'}
                 </button>
@@ -888,37 +940,37 @@ export const EmployeesView: React.FC<EmployeesViewProps> = ({
 
       {/* Add / Edit Employee Modal */}
       {isEmpModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-slate-900/60 backdrop-blur-sm animate-in fade-in duration-200 dir-rtl">
-          <div className="bg-white dark:bg-slate-800 rounded-3xl w-full max-w-xl sm:max-w-2xl p-6 shadow-2xl border border-slate-200 dark:border-slate-700 space-y-4">
-            <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-700 pb-3">
-              <h3 className="text-base font-extrabold text-slate-900 dark:text-slate-100 flex items-center gap-2">
-                <Users className="w-5 h-5 text-teal-500" />
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-slate-900/60 backdrop-blur-sm animate-in fade-in duration-200 dir-rtl print:hidden">
+          <div className="bg-white text-black rounded-3xl w-full max-w-xl sm:max-w-2xl p-6 shadow-2xl border border-slate-300 space-y-4">
+            <div className="flex items-center justify-between border-b border-slate-200 pb-3">
+              <h3 className="text-base font-black text-black flex items-center gap-2">
+                <Users className="w-5 h-5 text-teal-600" />
                 <span>{editingEmp ? (isAr ? 'تعديل بيانات الموظف' : 'Edit Employee') : (isAr ? 'إضافة موظف جديد' : 'Add Employee')}</span>
               </h3>
-              <button onClick={() => setIsEmpModalOpen(false)} className="p-1 text-slate-400 hover:text-slate-600">
+              <button onClick={() => setIsEmpModalOpen(false)} className="p-1 text-black hover:bg-slate-100 rounded-lg cursor-pointer">
                 <X className="w-5 h-5" />
               </button>
             </div>
 
             {empError && (
-              <div className="p-2.5 rounded-xl bg-red-500/10 border border-red-500/30 text-red-600 dark:text-red-400 text-xs font-bold text-center">
+              <div className="p-2.5 rounded-xl bg-red-50 border border-red-300 text-red-700 text-xs font-black text-center">
                 {empError}
               </div>
             )}
 
-            <form onSubmit={handleEmpSubmit} className="space-y-3 text-xs">
+            <form onSubmit={handleEmpSubmit} className="space-y-3 text-xs sm:text-sm">
               <div>
-                <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
+                <label className="block font-black text-black mb-1">
                   {isAr ? 'نوع الموظف في النظام *' : 'Employee Type *'}
                 </label>
                 <div className="grid grid-cols-2 gap-2">
                   <button
                     type="button"
                     onClick={() => setIsRepEmp(false)}
-                    className={`py-2 px-3 rounded-xl border-2 font-bold text-xs flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+                    className={`py-2 px-3 rounded-xl border-2 font-black text-xs flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
                       !isRepEmp
-                        ? 'border-teal-600 bg-teal-50 dark:bg-teal-950/40 text-teal-800 dark:text-teal-200'
-                        : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-600 dark:text-slate-400'
+                        ? 'border-teal-600 bg-teal-50 text-black'
+                        : 'border-slate-300 bg-white text-black'
                     }`}
                   >
                     <span>{isAr ? 'موظف عادي' : 'Standard Employee'}</span>
@@ -926,10 +978,10 @@ export const EmployeesView: React.FC<EmployeesViewProps> = ({
                   <button
                     type="button"
                     onClick={() => setIsRepEmp(true)}
-                    className={`py-2 px-3 rounded-xl border-2 font-bold text-xs flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+                    className={`py-2 px-3 rounded-xl border-2 font-black text-xs flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
                       isRepEmp
-                        ? 'border-teal-600 bg-teal-50 dark:bg-teal-950/40 text-teal-800 dark:text-teal-200'
-                        : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-600 dark:text-slate-400'
+                        ? 'border-teal-600 bg-teal-50 text-black'
+                        : 'border-slate-300 bg-white text-black'
                     }`}
                   >
                     <span>{isAr ? 'مندوب (يظهر صندوقه بحسابه)' : 'Collector / Rep'}</span>
@@ -939,7 +991,7 @@ export const EmployeesView: React.FC<EmployeesViewProps> = ({
 
               {isRepEmp && reps && reps.length > 0 && (
                 <div>
-                  <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
+                  <label className="block font-black text-black mb-1">
                     {isAr ? 'اختر حساب المندوب المرتبط *' : 'Select Rep Account *'}
                   </label>
                   <select
@@ -953,7 +1005,7 @@ export const EmployeesView: React.FC<EmployeesViewProps> = ({
                         if (!empPosition) setEmpPosition(isAr ? 'مندوب / محصل' : 'Sales Representative');
                       }
                     }}
-                    className="w-full px-3 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-slate-100 font-bold"
+                    className="w-full px-3 py-2.5 rounded-xl border border-slate-300 bg-white text-black font-bold"
                   >
                     <option value="">-- {isAr ? 'اختر المندوب' : 'Select Rep'} --</option>
                     {reps.map((r) => (
@@ -966,7 +1018,7 @@ export const EmployeesView: React.FC<EmployeesViewProps> = ({
               )}
 
               <div>
-                <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
+                <label className="block font-black text-black mb-1">
                   {isAr ? 'اسم الموظف *' : 'Employee Name *'}
                 </label>
                 <input
@@ -975,12 +1027,12 @@ export const EmployeesView: React.FC<EmployeesViewProps> = ({
                   value={empName}
                   onChange={(e) => setEmpName(e.target.value)}
                   placeholder={isAr ? 'اسم الموظف الكامل...' : 'Full name...'}
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-slate-100 font-bold text-sm focus:outline-none focus:ring-2 focus:ring-teal-500/20"
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 bg-white text-black font-bold text-sm focus:outline-none focus:ring-2 focus:ring-teal-500/20"
                 />
               </div>
 
               <div>
-                <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
+                <label className="block font-black text-black mb-1">
                   {isAr ? 'المسمى الوظيفي / الصفة' : 'Position'}
                 </label>
                 <input
@@ -989,12 +1041,12 @@ export const EmployeesView: React.FC<EmployeesViewProps> = ({
                   value={empPosition}
                   onChange={(e) => setEmpPosition(e.target.value)}
                   placeholder={isAr ? 'مثال: مندوب مبيعات، محصل، محاسب...' : 'e.g. Sales Rep'}
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-slate-100 font-bold text-sm focus:outline-none focus:ring-2 focus:ring-teal-500/20"
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 bg-white text-black font-bold text-sm focus:outline-none focus:ring-2 focus:ring-teal-500/20"
                 />
               </div>
 
               <div>
-                <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
+                <label className="block font-black text-black mb-1">
                   {isAr ? 'الراتب الشهري (د.ع)' : 'Monthly Salary'}
                 </label>
                 <input
@@ -1002,12 +1054,12 @@ export const EmployeesView: React.FC<EmployeesViewProps> = ({
                   value={empSalary}
                   onChange={(e) => setEmpSalary(e.target.value)}
                   placeholder="600000"
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 font-bold text-slate-900 dark:text-slate-100 text-sm focus:outline-none focus:ring-2 focus:ring-teal-500/20"
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 bg-white font-black text-black text-sm focus:outline-none focus:ring-2 focus:ring-teal-500/20"
                 />
               </div>
 
               <div>
-                <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
+                <label className="block font-black text-black mb-1">
                   {isAr ? 'رقم الهاتف' : 'Phone Number'}
                 </label>
                 <input
@@ -1020,21 +1072,21 @@ export const EmployeesView: React.FC<EmployeesViewProps> = ({
                     setEmpPhone(converted.replace(/\D/g, ''));
                   }}
                   placeholder="07700000000"
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 font-bold text-slate-900 dark:text-slate-100 text-sm focus:outline-none focus:ring-2 focus:ring-teal-500/20 dir-ltr text-left font-mono"
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 bg-white font-bold text-black text-sm focus:outline-none focus:ring-2 focus:ring-teal-500/20 dir-ltr text-left font-mono"
                 />
               </div>
 
               <div className="pt-3 flex gap-2">
                 <button
                   type="submit"
-                  className="flex-1 py-2.5 rounded-xl bg-teal-600 hover:bg-teal-700 font-black text-white text-xs"
+                  className="flex-1 py-2.5 rounded-xl bg-teal-600 hover:bg-teal-700 font-black text-white text-xs sm:text-sm cursor-pointer"
                 >
                   {editingEmp ? (isAr ? 'حفظ التعديلات' : 'Save') : (isAr ? 'إنشاء الموظف' : 'Add')}
                 </button>
                 <button
                   type="button"
                   onClick={() => setIsEmpModalOpen(false)}
-                  className="px-4 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300 font-bold"
+                  className="px-4 py-2.5 rounded-xl bg-slate-100 border border-slate-300 text-black font-bold cursor-pointer"
                 >
                   {isAr ? 'إلغاء' : 'Cancel'}
                 </button>
@@ -1046,31 +1098,31 @@ export const EmployeesView: React.FC<EmployeesViewProps> = ({
 
       {/* Debt Transaction Modal */}
       {isDebtModalOpen && selectedEmpForDebt && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-slate-900/60 backdrop-blur-sm animate-in fade-in duration-200 dir-rtl">
-          <div className="bg-white dark:bg-slate-800 rounded-3xl w-full max-w-xl sm:max-w-2xl p-6 shadow-2xl border border-slate-200 dark:border-slate-700 space-y-4">
-            <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-700 pb-3">
-              <h3 className="text-base font-extrabold text-slate-900 dark:text-slate-100 flex items-center gap-2">
-                <HandCoins className="w-5 h-5 text-amber-500" />
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-slate-900/60 backdrop-blur-sm animate-in fade-in duration-200 dir-rtl print:hidden">
+          <div className="bg-white text-black rounded-3xl w-full max-w-xl sm:max-w-2xl p-6 shadow-2xl border border-slate-300 space-y-4">
+            <div className="flex items-center justify-between border-b border-slate-200 pb-3">
+              <h3 className="text-base font-black text-black flex items-center gap-2">
+                <HandCoins className="w-5 h-5 text-amber-600" />
                 <span>
                   {debtType === 'loan'
                     ? isAr ? `تسجيل دين (سلفة) لـ: ${selectedEmpForDebt.name}` : `New Loan for ${selectedEmpForDebt.name}`
                     : isAr ? `سداد (راجع دين) من: ${selectedEmpForDebt.name}` : `Return Debt from ${selectedEmpForDebt.name}`}
                 </span>
               </h3>
-              <button onClick={() => setIsDebtModalOpen(false)} className="p-1 text-slate-400 hover:text-slate-600">
+              <button onClick={() => setIsDebtModalOpen(false)} className="p-1 text-black hover:bg-slate-100 rounded-lg cursor-pointer">
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            <form onSubmit={handleDebtSubmit} className="space-y-3 text-xs">
-              <div className="grid grid-cols-2 gap-2 bg-slate-100 dark:bg-slate-900 p-1 rounded-xl">
+            <form onSubmit={handleDebtSubmit} className="space-y-3 text-xs sm:text-sm">
+              <div className="grid grid-cols-2 gap-2 bg-slate-100 p-1 rounded-xl border border-slate-200">
                 <button
                   type="button"
                   onClick={() => { setDebtType('loan'); setDebtError(''); }}
-                  className={`py-2 rounded-lg font-bold transition-colors ${
+                  className={`py-2 rounded-lg font-black transition-colors cursor-pointer ${
                     debtType === 'loan'
                       ? 'bg-rose-600 text-white shadow-xs'
-                      : 'text-slate-600 dark:text-slate-400'
+                      : 'text-black'
                   }`}
                 >
                   {isAr ? 'دين (سلفة للموظف)' : 'Loan (Debt)'}
@@ -1078,10 +1130,10 @@ export const EmployeesView: React.FC<EmployeesViewProps> = ({
                 <button
                   type="button"
                   onClick={() => { setDebtType('repay'); setDebtError(''); }}
-                  className={`py-2 rounded-lg font-bold transition-colors ${
+                  className={`py-2 rounded-lg font-black transition-colors cursor-pointer ${
                     debtType === 'repay'
                       ? 'bg-emerald-600 text-white shadow-xs'
-                      : 'text-slate-600 dark:text-slate-400'
+                      : 'text-black'
                   }`}
                 >
                   {isAr ? 'راجع دين (سداد من الموظف)' : 'Repay Debt'}
@@ -1089,7 +1141,7 @@ export const EmployeesView: React.FC<EmployeesViewProps> = ({
               </div>
 
               <div>
-                <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
+                <label className="block font-black text-black mb-1">
                   {isAr ? 'المبلغ (د.ع) *' : 'Amount (IQD) *'}
                 </label>
                 <input
@@ -1097,18 +1149,18 @@ export const EmployeesView: React.FC<EmployeesViewProps> = ({
                   value={debtAmount}
                   onChange={(e) => { setDebtAmount(e.target.value); setDebtError(''); }}
                   placeholder="50000"
-                  className="w-full px-3 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-sm font-black text-slate-900 dark:text-slate-100 focus:outline-none"
+                  className="w-full px-3 py-2.5 rounded-xl border border-slate-300 bg-white text-sm font-black text-black focus:outline-none"
                 />
               </div>
 
               <div>
-                <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
+                <label className="block font-black text-black mb-1">
                   {isAr ? 'الصندوق المالي المتأثر *' : 'Cash Fund *'}
                 </label>
                 <select
                   value={debtFundId}
                   onChange={(e) => setDebtFundId(e.target.value)}
-                  className="w-full px-3 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 font-bold text-slate-900 dark:text-slate-100 focus:outline-none"
+                  className="w-full px-3 py-2.5 rounded-xl border border-slate-300 bg-white font-bold text-black focus:outline-none"
                 >
                   {funds.map((f) => (
                     <option key={f.id} value={f.id}>
@@ -1119,7 +1171,7 @@ export const EmployeesView: React.FC<EmployeesViewProps> = ({
               </div>
 
               <div>
-                <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
+                <label className="block font-black text-black mb-1">
                   {isAr ? 'حقل التفاصيل والملاحظات' : 'Details / Notes'}
                 </label>
                 <input
@@ -1127,12 +1179,12 @@ export const EmployeesView: React.FC<EmployeesViewProps> = ({
                   value={debtNotes}
                   onChange={(e) => setDebtNotes(e.target.value)}
                   placeholder={isAr ? 'تفاصيل السبب أو السلفة...' : 'Details...'}
-                  className="w-full px-3 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-none"
+                  className="w-full px-3 py-2.5 rounded-xl border border-slate-300 bg-white text-black font-bold focus:outline-none"
                 />
               </div>
 
               {debtError && (
-                <div className="p-2.5 rounded-xl bg-rose-50 dark:bg-rose-950/40 text-rose-600 dark:text-rose-400 font-bold text-xs text-center border border-rose-200 dark:border-rose-900 animate-in fade-in duration-200">
+                <div className="p-2.5 rounded-xl bg-rose-50 text-rose-800 font-black text-xs text-center border border-rose-300 animate-in fade-in duration-200">
                   {debtError}
                 </div>
               )}
@@ -1140,7 +1192,7 @@ export const EmployeesView: React.FC<EmployeesViewProps> = ({
               <div className="pt-3 flex gap-2">
                 <button
                   type="submit"
-                  className={`flex-1 py-2.5 rounded-xl font-black text-white text-xs ${
+                  className={`flex-1 py-2.5 rounded-xl font-black text-white text-xs sm:text-sm cursor-pointer ${
                     debtType === 'loan' ? 'bg-rose-600 hover:bg-rose-700' : 'bg-emerald-600 hover:bg-emerald-700'
                   }`}
                 >
@@ -1149,7 +1201,7 @@ export const EmployeesView: React.FC<EmployeesViewProps> = ({
                 <button
                   type="button"
                   onClick={() => setIsDebtModalOpen(false)}
-                  className="px-4 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300 font-bold"
+                  className="px-4 py-2.5 rounded-xl bg-slate-100 border border-slate-300 text-black font-bold cursor-pointer"
                 >
                   {isAr ? 'إلغاء' : 'Cancel'}
                 </button>
@@ -1160,47 +1212,47 @@ export const EmployeesView: React.FC<EmployeesViewProps> = ({
       )}
 
       {/* Fixed Bottom Totals Bar for Employees & Debts */}
-      <div className="fixed bottom-0 left-0 right-0 md:right-[var(--sidebar-offset,14.5rem)] z-30 bg-slate-900/95 backdrop-blur-md border-t border-slate-800 shadow-lg px-3 sm:px-4 py-2 transition-all duration-200">
+      <div className="fixed bottom-0 left-0 right-0 md:right-[var(--sidebar-offset,14.5rem)] z-30 bg-white/95 backdrop-blur-md border-t-2 border-slate-300 shadow-lg px-3 sm:px-4 py-2 transition-all duration-200 print:hidden">
         {isDirectSingleView && directEmp ? (
-          <div className="max-w-full mx-auto grid grid-cols-2 sm:grid-cols-4 gap-2 items-center text-[11px] sm:text-xs">
-            <div className="flex items-center justify-between gap-2 bg-slate-800 border border-slate-700 rounded-xl px-2.5 sm:px-3 py-1.5">
-              <span className="font-extrabold text-slate-300 truncate">{isAr ? 'الحركات:' : 'Txs:'}</span>
-              <span className="font-black text-slate-100 tabular-nums">{directTxs.length.toLocaleString('en-US')}</span>
+          <div className="max-w-full mx-auto grid grid-cols-2 sm:grid-cols-4 gap-2 items-center text-xs sm:text-sm">
+            <div className="flex items-center justify-between gap-2 bg-slate-50 border border-slate-300 rounded-xl px-2.5 sm:px-3 py-1.5">
+              <span className="font-black text-black truncate">{isAr ? 'الحركات:' : 'Txs:'}</span>
+              <span className="font-black text-black tabular-nums">{directTxs.length.toLocaleString('en-US')}</span>
             </div>
-            <div className="flex items-center justify-between gap-2 bg-slate-800 border border-slate-700 rounded-xl px-2.5 sm:px-3 py-1.5">
-              <span className="font-extrabold text-rose-400 truncate">{isAr ? 'مجموع السلف:' : 'Loans:'}</span>
-              <span className="font-black text-rose-300 tabular-nums dir-ltr">
+            <div className="flex items-center justify-between gap-2 bg-rose-50 border border-rose-200 rounded-xl px-2.5 sm:px-3 py-1.5">
+              <span className="font-black text-black truncate">{isAr ? 'مجموع السلف:' : 'Loans:'}</span>
+              <span className="font-black text-rose-700 tabular-nums dir-ltr">
                 {directTxs.filter((t) => t.type === 'loan').reduce((s, t) => s + (Number(t.amount) || 0), 0).toLocaleString('en-US')} {isAr ? 'د.ع' : 'IQD'}
               </span>
             </div>
-            <div className="flex items-center justify-between gap-2 bg-slate-800 border border-slate-700 rounded-xl px-2.5 sm:px-3 py-1.5">
-              <span className="font-extrabold text-emerald-400 truncate">{isAr ? 'مجموع الراجع:' : 'Repaid:'}</span>
-              <span className="font-black text-emerald-300 tabular-nums dir-ltr">
+            <div className="flex items-center justify-between gap-2 bg-emerald-50 border border-emerald-200 rounded-xl px-2.5 sm:px-3 py-1.5">
+              <span className="font-black text-black truncate">{isAr ? 'مجموع الراجع:' : 'Repaid:'}</span>
+              <span className="font-black text-emerald-700 tabular-nums dir-ltr">
                 {directTxs.filter((t) => t.type !== 'loan').reduce((s, t) => s + (Number(t.amount) || 0), 0).toLocaleString('en-US')} {isAr ? 'د.ع' : 'IQD'}
               </span>
             </div>
-            <div className="flex items-center justify-between gap-2 bg-slate-800 border border-slate-700 rounded-xl px-2.5 sm:px-3 py-1.5">
-              <span className="font-extrabold text-amber-400 truncate">{isAr ? 'رصيد الدين:' : 'Debt:'}</span>
-              <span className="font-black text-amber-300 tabular-nums dir-ltr">
+            <div className="flex items-center justify-between gap-2 bg-amber-50 border border-amber-300 rounded-xl px-2.5 sm:px-3 py-1.5">
+              <span className="font-black text-black truncate">{isAr ? 'رصيد الدين:' : 'Debt:'}</span>
+              <span className="font-black text-black tabular-nums dir-ltr">
                 {directLiveBalance.toLocaleString('en-US')} {isAr ? 'د.ع' : 'IQD'}
               </span>
             </div>
           </div>
         ) : (
-          <div className="max-w-full mx-auto grid grid-cols-2 sm:grid-cols-3 gap-2 items-center text-[11px] sm:text-xs">
-            <div className="flex items-center justify-between gap-2 bg-slate-800 border border-slate-700 rounded-xl px-2.5 sm:px-3 py-1.5">
-              <span className="font-extrabold text-slate-300 truncate">{isAr ? 'عدد الموظفين:' : 'Employees:'}</span>
-              <span className="font-black text-slate-100 tabular-nums">{filteredEmployees.length.toLocaleString('en-US')}</span>
+          <div className="max-w-full mx-auto grid grid-cols-2 sm:grid-cols-3 gap-2 items-center text-xs sm:text-sm">
+            <div className="flex items-center justify-between gap-2 bg-slate-50 border border-slate-300 rounded-xl px-2.5 sm:px-3 py-1.5">
+              <span className="font-black text-black truncate">{isAr ? 'عدد الموظفين:' : 'Employees:'}</span>
+              <span className="font-black text-black tabular-nums">{filteredEmployees.length.toLocaleString('en-US')}</span>
             </div>
-            <div className="flex items-center justify-between gap-2 bg-slate-800 border border-slate-700 rounded-xl px-2.5 sm:px-3 py-1.5">
-              <span className="font-extrabold text-sky-400 truncate">{isAr ? 'إجمالي الرواتب:' : 'Salaries:'}</span>
-              <span className="font-black text-sky-300 tabular-nums dir-ltr">
+            <div className="flex items-center justify-between gap-2 bg-sky-50 border border-sky-200 rounded-xl px-2.5 sm:px-3 py-1.5">
+              <span className="font-black text-black truncate">{isAr ? 'إجمالي الرواتب:' : 'Salaries:'}</span>
+              <span className="font-black text-blue-800 tabular-nums dir-ltr">
                 {filteredEmployees.reduce((s, e) => s + (Number(e.salary) || 0), 0).toLocaleString('en-US')} {isAr ? 'د.ع' : 'IQD'}
               </span>
             </div>
-            <div className="col-span-2 sm:col-span-1 flex items-center justify-between gap-2 bg-slate-800 border border-slate-700 rounded-xl px-2.5 sm:px-3 py-1.5">
-              <span className="font-extrabold text-amber-400 truncate">{isAr ? 'إجمالي الديون:' : 'Total Debts:'}</span>
-              <span className="font-black text-amber-300 tabular-nums dir-ltr">
+            <div className="col-span-2 sm:col-span-1 flex items-center justify-between gap-2 bg-amber-50 border border-amber-300 rounded-xl px-2.5 sm:px-3 py-1.5">
+              <span className="font-black text-black truncate">{isAr ? 'إجمالي الديون:' : 'Total Debts:'}</span>
+              <span className="font-black text-black tabular-nums dir-ltr">
                 {totalDebtsSum.toLocaleString('en-US')} {isAr ? 'د.ع' : 'IQD'}
               </span>
             </div>

@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
 import {
   Calendar,
   Clock,
@@ -22,11 +22,13 @@ import {
   ShieldCheck,
   MapPin,
   Sparkles,
-  Edit2
+  Edit2,
+  Printer
 } from 'lucide-react';
 import { Appointment, CustomerList, Language, SalesRepresentative, InstallmentContract } from '../types';
 import { getLocalDateString, isAppointmentDueForNotification } from '../lib/dateUtils';
 import { reconcileAllLocalWithDatabase } from '../lib/postgresClient';
+import { triggerA4PagePrint } from '../lib/bluetoothPrinter';
 
 interface AppointmentsBoxModalProps {
   isOpen: boolean;
@@ -59,6 +61,7 @@ export const AppointmentsBoxModal: React.FC<AppointmentsBoxModalProps> = ({
 }) => {
   const isAr = lang === 'ar';
   const todayStr = getLocalDateString();
+  const modalPrintRef = useRef<HTMLDivElement>(null);
 
   const [activeTab, setActiveTab] = useState<'all' | 'due' | 'upcoming' | 'completed'>('all');
   const [searchQuery, setSearchQuery] = useState<string>('');
@@ -189,26 +192,27 @@ export const AppointmentsBoxModal: React.FC<AppointmentsBoxModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-1 sm:p-4 bg-slate-900/80 backdrop-blur-xs animate-in fade-in duration-150 dir-rtl"
+      className="fixed inset-0 z-50 flex items-center justify-center p-1 sm:p-4 bg-slate-900/75 backdrop-blur-xs animate-in fade-in duration-150 dir-rtl print:static print:inset-auto print:block print:p-0 print:bg-white"
       onClick={onClose}
     >
       <div
-        className="w-full max-w-5xl lg:max-w-6xl xl:max-w-7xl bg-white dark:bg-slate-900 rounded-3xl shadow-2xl border border-slate-200 dark:border-slate-800 overflow-hidden flex flex-col max-h-[96vh] animate-in zoom-in-95 duration-150 text-right"
+        ref={modalPrintRef}
+        className="w-full max-w-5xl lg:max-w-6xl xl:max-w-7xl bg-white text-black rounded-3xl shadow-2xl border border-slate-300 overflow-hidden flex flex-col max-h-[96vh] print:max-h-none print:h-auto print:overflow-visible print:rounded-none print:shadow-none print:border-0 animate-in zoom-in-95 duration-150 text-right"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Filter and Search Bar at the very top */}
-        <div className="p-3 sm:p-4 bg-slate-50 dark:bg-slate-800/40 border-b border-slate-200/60 dark:border-slate-800/80 space-y-3">
-          {/* Top Row: Tabs + Close Button */}
+        <div className="p-3 sm:p-4 bg-white border-b-2 border-slate-300 space-y-3 print:hidden">
+          {/* Top Row: Tabs + Print + Close Button */}
           <div className="flex items-center justify-between gap-2">
             {/* Tabs */}
             <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 scrollbar-none flex-1">
               <button
                 type="button"
                 onClick={() => setActiveTab('all')}
-                className={`px-3.5 py-1.5 rounded-xl text-xs font-black transition-all whitespace-nowrap cursor-pointer ${
+                className={`px-3.5 py-1.5 rounded-xl text-xs sm:text-sm font-black transition-all whitespace-nowrap cursor-pointer ${
                   activeTab === 'all'
-                    ? 'bg-slate-900 text-white dark:bg-white dark:text-slate-900 shadow-xs'
-                    : 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
+                    ? 'bg-teal-600 text-white shadow-xs'
+                    : 'bg-white text-black border border-slate-300 hover:bg-slate-100'
                 }`}
               >
                 {isAr ? 'جميع المواعيد' : 'All'} ({accessibleAppointments.length})
@@ -217,15 +221,15 @@ export const AppointmentsBoxModal: React.FC<AppointmentsBoxModalProps> = ({
               <button
                 type="button"
                 onClick={() => setActiveTab('due')}
-                className={`px-3.5 py-1.5 rounded-xl text-xs font-black transition-all whitespace-nowrap cursor-pointer flex items-center gap-1.5 ${
+                className={`px-3.5 py-1.5 rounded-xl text-xs sm:text-sm font-black transition-all whitespace-nowrap cursor-pointer flex items-center gap-1.5 ${
                   activeTab === 'due'
                     ? 'bg-rose-600 text-white shadow-xs'
-                    : 'bg-white dark:bg-slate-800 text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40'
+                    : 'bg-white text-rose-700 border border-slate-300 hover:bg-rose-50'
                 }`}
               >
                 <AlertTriangle className="w-3.5 h-3.5" />
                 <span>{isAr ? 'المستحقة الآن' : 'Due Now'}</span>
-                <span className="px-1.5 py-0.2 rounded-full bg-rose-500/20 text-[10px]">
+                <span className="px-1.5 py-0.2 rounded-full bg-rose-500/20 text-[11px]">
                   {dueCount}
                 </span>
               </button>
@@ -233,15 +237,15 @@ export const AppointmentsBoxModal: React.FC<AppointmentsBoxModalProps> = ({
               <button
                 type="button"
                 onClick={() => setActiveTab('upcoming')}
-                className={`px-3.5 py-1.5 rounded-xl text-xs font-black transition-all whitespace-nowrap cursor-pointer flex items-center gap-1.5 ${
+                className={`px-3.5 py-1.5 rounded-xl text-xs sm:text-sm font-black transition-all whitespace-nowrap cursor-pointer flex items-center gap-1.5 ${
                   activeTab === 'upcoming'
                     ? 'bg-teal-600 text-white shadow-xs'
-                    : 'bg-white dark:bg-slate-800 text-teal-600 dark:text-teal-400 hover:bg-teal-50 dark:hover:bg-teal-950/40'
+                    : 'bg-white text-teal-800 border border-slate-300 hover:bg-teal-50'
                 }`}
               >
                 <Clock className="w-3.5 h-3.5" />
                 <span>{isAr ? 'القادمة' : 'Upcoming'}</span>
-                <span className="px-1.5 py-0.2 rounded-full bg-teal-500/20 text-[10px]">
+                <span className="px-1.5 py-0.2 rounded-full bg-teal-500/20 text-[11px]">
                   {upcomingCount}
                 </span>
               </button>
@@ -249,26 +253,35 @@ export const AppointmentsBoxModal: React.FC<AppointmentsBoxModalProps> = ({
               <button
                 type="button"
                 onClick={() => setActiveTab('completed')}
-                className={`px-3.5 py-1.5 rounded-xl text-xs font-black transition-all whitespace-nowrap cursor-pointer flex items-center gap-1.5 ${
+                className={`px-3.5 py-1.5 rounded-xl text-xs sm:text-sm font-black transition-all whitespace-nowrap cursor-pointer flex items-center gap-1.5 ${
                   activeTab === 'completed'
                     ? 'bg-emerald-600 text-white shadow-xs'
-                    : 'bg-white dark:bg-slate-800 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-950/40'
+                    : 'bg-white text-emerald-800 border border-slate-300 hover:bg-emerald-50'
                 }`}
               >
                 <CheckCircle2 className="w-3.5 h-3.5" />
                 <span>{isAr ? 'المكتملة' : 'Completed'}</span>
-                <span className="px-1.5 py-0.2 rounded-full bg-emerald-500/20 text-[10px]">
+                <span className="px-1.5 py-0.2 rounded-full bg-emerald-500/20 text-[11px]">
                   {completedCount}
                 </span>
               </button>
             </div>
 
-            {/* Action Buttons: Live Sync + Close */}
+            {/* Action Buttons: Print A4 + Live Sync + Close */}
             <div className="flex items-center gap-1.5 shrink-0">
               <button
                 type="button"
+                onClick={() => triggerA4PagePrint(modalPrintRef.current)}
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white hover:bg-slate-100 text-black border border-slate-300 text-xs sm:text-sm font-black transition-colors cursor-pointer"
+                title={isAr ? 'طباعة A4' : 'Print A4'}
+              >
+                <Printer className="w-4 h-4" />
+                <span>{isAr ? 'طباعة A4' : 'Print A4'}</span>
+              </button>
+              <button
+                type="button"
                 onClick={() => reconcileAllLocalWithDatabase({ force: true }).catch(() => {})}
-                className="p-2 rounded-xl text-teal-600 dark:text-teal-400 hover:bg-teal-50 dark:hover:bg-teal-950/60 transition-colors cursor-pointer"
+                className="p-2 rounded-xl bg-white border border-slate-300 text-teal-700 hover:bg-teal-50 transition-colors cursor-pointer"
                 title={isAr ? 'تزامن مباشر مع السيرفر' : 'Live Sync'}
               >
                 <RefreshCw className="w-4 h-4 animate-spin-hover" />
@@ -276,7 +289,7 @@ export const AppointmentsBoxModal: React.FC<AppointmentsBoxModalProps> = ({
               <button
                 type="button"
                 onClick={onClose}
-                className="p-2 rounded-xl text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-700 transition-colors"
+                className="p-2 rounded-xl bg-white border border-slate-300 text-black hover:bg-slate-100 transition-colors cursor-pointer"
                 title={isAr ? 'إغلاق' : 'Close'}
               >
                 <X className="w-5 h-5" />
@@ -286,25 +299,41 @@ export const AppointmentsBoxModal: React.FC<AppointmentsBoxModalProps> = ({
 
           {/* Search Input */}
           <div className="relative">
-            <Search className="w-4 h-4 absolute right-3 top-1/2 -translate-y-1/2 text-slate-400" />
+            <Search className="w-4 h-4 absolute right-3 top-1/2 -translate-y-1/2 text-black" />
             <input
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder={isAr ? 'بحث عن زبون، موعد، هاتف...' : 'Search appointments...'}
-              className="w-full pr-9 pl-3 py-2.5 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-teal-500 shadow-2xs"
+              className="w-full pr-9 pl-3 py-2.5 rounded-xl bg-white border border-slate-300 text-xs sm:text-sm font-bold text-black placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-teal-500 shadow-2xs"
             />
           </div>
         </div>
 
         {/* Appointments List Body */}
-        <div className="p-3 sm:p-5 overflow-y-auto flex-1 space-y-2.5">
+        <div className="p-3 sm:p-5 overflow-y-auto flex-1 space-y-2.5 bg-white text-black print:overflow-visible print:p-2">
+          {/* Print Only Header */}
+          <div className="hidden print:block border-b-2 border-black pb-3 mb-3 text-black">
+            <div className="flex items-center justify-between">
+              <div>
+                <h1 className="text-lg font-black text-black">
+                  {isAr ? 'تقرير المواعيد' : 'Appointments Report'}
+                </h1>
+                <p className="text-xs font-bold text-black mt-0.5">
+                  {isAr
+                    ? `العدد المعروض: ${filteredAppointments.length} | المستحقة: ${dueCount} | التاريخ: ${todayStr}`
+                    : `Showing: ${filteredAppointments.length} | Due: ${dueCount} | Date: ${todayStr}`}
+                </p>
+              </div>
+            </div>
+          </div>
+
           {filteredAppointments.length === 0 ? (
-            <div className="py-16 text-center space-y-3">
-              <div className="w-14 h-14 mx-auto rounded-3xl bg-slate-100 dark:bg-slate-800 flex items-center justify-center text-slate-400">
+            <div className="py-16 text-center space-y-3 bg-white">
+              <div className="w-14 h-14 mx-auto rounded-3xl bg-slate-100 border border-slate-300 flex items-center justify-center text-black">
                 <Calendar className="w-7 h-7" />
               </div>
-              <p className="text-sm font-black text-slate-600 dark:text-slate-400">
+              <p className="text-sm sm:text-base font-black text-black">
                 {isAr ? 'لا توجد مواعيد مسجلة تطابق البحث' : 'No appointments found'}
               </p>
             </div>
@@ -320,12 +349,12 @@ export const AppointmentsBoxModal: React.FC<AppointmentsBoxModalProps> = ({
               return (
                 <div
                   key={app.id}
-                  className={`p-3.5 sm:p-4 rounded-2xl border-2 transition-all space-y-2.5 ${
+                  className={`p-3.5 sm:p-4 rounded-2xl border-2 transition-all space-y-2.5 print:break-inside-avoid ${
                     isCompleted
-                      ? 'bg-slate-50 dark:bg-slate-800/40 border-slate-200 dark:border-slate-800 opacity-70'
+                      ? 'bg-slate-50 border-slate-300'
                       : isDue
-                      ? 'bg-rose-50/70 dark:bg-rose-950/30 border-rose-300 dark:border-rose-800/80 shadow-xs'
-                      : 'bg-white dark:bg-slate-800/90 border-slate-200 dark:border-slate-700 hover:border-teal-300 dark:hover:border-teal-700'
+                      ? 'bg-rose-50 border-rose-400 shadow-xs'
+                      : 'bg-white border-slate-300 hover:border-teal-500'
                   }`}
                 >
                   {/* Top Bar: Badges & Actions */}
@@ -340,7 +369,7 @@ export const AppointmentsBoxModal: React.FC<AppointmentsBoxModalProps> = ({
                         const dayOfWeekVal = app.recurringDay ?? app.dayOfWeek ?? (app.dueDate ? new Date(app.dueDate).getDay() : 0);
 
                         return (
-                          <span className="text-[11px] font-black px-2.5 py-0.5 rounded-lg bg-teal-50 dark:bg-teal-950 text-teal-800 dark:text-teal-300 border border-teal-200 dark:border-teal-800 flex items-center gap-1">
+                          <span className="text-xs font-black px-2.5 py-0.5 rounded-lg bg-teal-50 text-black border border-teal-300 flex items-center gap-1">
                             {isSpecific && <Calendar className="w-3 h-3" />}
                             {isWeekly && <CalendarRange className="w-3 h-3" />}
                             {isMonthly && <Clock className="w-3 h-3" />}
@@ -357,14 +386,14 @@ export const AppointmentsBoxModal: React.FC<AppointmentsBoxModalProps> = ({
 
                       {/* List Badge */}
                       {app.listName && (
-                        <span className="text-[10px] font-bold px-2 py-0.5 rounded-lg bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300">
+                        <span className="text-xs font-bold px-2 py-0.5 rounded-lg bg-white border border-slate-300 text-black">
                           {app.listName}
                         </span>
                       )}
 
                       {/* Due Alert Badge */}
                       {isDue && !isCompleted && (
-                        <span className="text-[10px] font-black px-2 py-0.5 rounded-lg bg-rose-500 text-white animate-pulse flex items-center gap-1">
+                        <span className="text-xs font-black px-2 py-0.5 rounded-lg bg-rose-600 text-white animate-pulse print:animate-none flex items-center gap-1">
                           <AlertTriangle className="w-3 h-3" />
                           <span>{isAr ? 'حان الموعد!' : 'Due Now!'}</span>
                         </span>
@@ -372,21 +401,21 @@ export const AppointmentsBoxModal: React.FC<AppointmentsBoxModalProps> = ({
 
                       {/* Completed Badge */}
                       {isCompleted && (
-                        <span className="text-[10px] font-black px-2 py-0.5 rounded-lg bg-emerald-100 dark:bg-emerald-950 text-emerald-800 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">
+                        <span className="text-xs font-black px-2 py-0.5 rounded-lg bg-emerald-100 text-black border border-emerald-400">
                           {isAr ? 'مكتمل' : 'Completed'}
                         </span>
                       )}
                     </div>
 
                     {/* Actions */}
-                    <div className="flex items-center gap-1.5">
+                    <div className="flex items-center gap-1.5 print:hidden">
                       {/* Mark Complete Button */}
                       <button
                         type="button"
                         onClick={() => handleToggleComplete(app)}
                         className={`px-2.5 py-1 rounded-xl text-xs font-black flex items-center gap-1 transition-all cursor-pointer ${
                           isCompleted
-                            ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300'
+                            ? 'bg-emerald-100 text-black border border-emerald-400'
                             : 'bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs'
                         }`}
                         title={isAr ? 'تحديد كمكتمل / تجديد الدورة القادمة' : 'Toggle Completed'}
@@ -399,7 +428,7 @@ export const AppointmentsBoxModal: React.FC<AppointmentsBoxModalProps> = ({
                       {app.customerPhone && (
                         <a
                           href={`tel:${app.customerPhone}`}
-                          className="p-1.5 rounded-xl bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-200 hover:bg-emerald-100 hover:text-emerald-700 transition-colors"
+                          className="p-1.5 rounded-xl bg-white border border-slate-300 text-black hover:bg-emerald-100 transition-colors"
                           title={isAr ? 'اتصال بالزبون' : 'Call Customer'}
                         >
                           <Phone className="w-3.5 h-3.5" />
@@ -412,14 +441,14 @@ export const AppointmentsBoxModal: React.FC<AppointmentsBoxModalProps> = ({
                           type="button"
                           disabled={deletingId === app.id}
                           onClick={() => handleDelete(app)}
-                          className="p-1.5 rounded-xl text-rose-500 hover:bg-rose-100 dark:hover:bg-rose-950/60 transition-colors cursor-pointer"
+                          className="p-1.5 rounded-xl bg-white border border-rose-300 text-rose-600 hover:bg-rose-100 transition-colors cursor-pointer"
                           title={isAr ? 'حذف هذا الموعد' : 'Delete Appointment'}
                         >
                           <Trash2 className="w-3.5 h-3.5" />
                         </button>
                       ) : (
                         <span
-                          className="p-1.5 rounded-xl text-slate-300 dark:text-slate-600 cursor-not-allowed"
+                          className="p-1.5 rounded-xl text-slate-400 cursor-not-allowed"
                           title={isAr ? 'الحذف متاح للمدير أو لمن أضاف الموعد فقط' : 'Only Admin or Creator can delete'}
                         >
                           <Trash2 className="w-3.5 h-3.5 opacity-40" />
@@ -432,25 +461,25 @@ export const AppointmentsBoxModal: React.FC<AppointmentsBoxModalProps> = ({
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                     <div className="space-y-0.5">
                       <div className="flex items-center gap-2">
-                        <User className="w-4 h-4 text-teal-600 dark:text-teal-400 shrink-0" />
-                        <h3 className="text-sm font-black text-slate-900 dark:text-slate-100">
+                        <User className="w-4 h-4 text-teal-700 shrink-0" />
+                        <h3 className="text-sm sm:text-base font-black text-black">
                           {app.customerName}
                         </h3>
                       </div>
 
-                      <p className="text-xs font-bold text-slate-700 dark:text-slate-300 pr-6">
+                      <p className="text-xs sm:text-sm font-bold text-black pr-6">
                         {app.title}
                       </p>
                     </div>
 
                     {/* Due Date & Time */}
-                    <div className="text-left font-mono font-bold text-xs text-slate-700 dark:text-slate-300 bg-slate-100 dark:bg-slate-700/60 px-3 py-1.5 rounded-xl shrink-0">
-                      <div className="flex items-center gap-1.5 text-teal-700 dark:text-teal-300">
+                    <div className="text-left font-mono font-black text-xs sm:text-sm text-black bg-white border border-slate-300 px-3 py-1.5 rounded-xl shrink-0">
+                      <div className="flex items-center gap-1.5 text-black">
                         <Calendar className="w-3.5 h-3.5" />
                         <span>{app.dueDate}</span>
                       </div>
                       {app.dueTime && (
-                        <div className="flex items-center gap-1.5 text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                        <div className="flex items-center gap-1.5 text-xs text-black mt-0.5">
                           <Clock className="w-3 h-3" />
                           <span>{app.dueTime}</span>
                         </div>
@@ -460,16 +489,16 @@ export const AppointmentsBoxModal: React.FC<AppointmentsBoxModalProps> = ({
 
                   {/* Notes & Creator details */}
                   {(app.notes || app.createdByRepName) && (
-                    <div className="flex flex-wrap items-center justify-between text-[11px] text-slate-500 dark:text-slate-400 font-semibold pt-1 border-t border-slate-100 dark:border-slate-800/80">
+                    <div className="flex flex-wrap items-center justify-between text-xs text-black font-bold pt-1.5 border-t border-slate-200">
                       {app.notes ? (
-                        <p className="italic max-w-[70%] truncate">
+                        <p className="italic max-w-[70%] truncate text-black">
                           💬 {app.notes}
                         </p>
                       ) : <div />}
                       {app.createdByRepName && (
-                        <span className="text-[10px] text-slate-400 font-bold">
+                        <span className="text-xs text-black font-bold">
                           {isAr ? 'بواسطة: ' : 'By: '}
-                          <span className="text-slate-600 dark:text-slate-300">{app.createdByRepName}</span>
+                          <span className="text-black font-black">{app.createdByRepName}</span>
                         </span>
                       )}
                     </div>
@@ -481,8 +510,8 @@ export const AppointmentsBoxModal: React.FC<AppointmentsBoxModalProps> = ({
         </div>
 
         {/* Footer */}
-        <div className="p-3 sm:p-4 border-t border-slate-100 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/60 flex items-center justify-between">
-          <div className="text-xs font-bold text-slate-500 dark:text-slate-400">
+        <div className="p-3 sm:p-4 border-t-2 border-slate-300 bg-white text-black flex items-center justify-between">
+          <div className="text-xs sm:text-sm font-black text-black">
             {isAr
               ? `إجمالي المواعيد: ${accessibleAppointments.length} | المستحقة: ${dueCount}`
               : `Total: ${accessibleAppointments.length} | Due: ${dueCount}`}
@@ -490,7 +519,7 @@ export const AppointmentsBoxModal: React.FC<AppointmentsBoxModalProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="px-5 py-2 rounded-xl bg-slate-900 dark:bg-white text-white dark:text-slate-900 text-xs font-black hover:opacity-90 transition-opacity"
+            className="print:hidden px-5 py-2 rounded-xl bg-white hover:bg-slate-100 border border-slate-300 text-black text-xs sm:text-sm font-black transition-colors cursor-pointer"
           >
             {isAr ? 'إغلاق' : 'Close'}
           </button>

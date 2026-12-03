@@ -84,7 +84,8 @@ import { ServerQueriesModal } from './components/ServerQueriesModal';
 import { ImportExcelModal } from './components/ImportExcelModal';
 import type { ParsedImportRow } from './lib/excelImportHelper';
 import { executeBackAction, hasActiveBackHandlers } from './lib/backButtonManager';
-import { silentAutoPrintReceipt, directPrintReceipt, openThermalPrintWindow, printOrQueueInvoice, processPrintQueue, getSavedPrinterConfig, ThermalReceiptData, Platform } from './lib/bluetoothPrinter';
+import { silentAutoPrintReceipt, directPrintReceipt, openThermalPrintWindow, printOrQueueInvoice, processPrintQueue, getSavedPrinterConfig, triggerA4PagePrint, ThermalReceiptData, Platform } from './lib/bluetoothPrinter';
+import { A4PrintOrientationModal } from './components/A4PrintOrientationModal';
 import { App as CapApp } from '@capacitor/app';
 import { Network } from '@capacitor/network';
 import { initBackgroundSync, registerBackgroundSyncWorker, sendBeaconOnExit, runBackgroundExitSync, enableForegroundService, syncToNativeAndroid, requestAllBackgroundAndSyncPermissions } from './lib/offlineQueue';
@@ -4280,7 +4281,7 @@ export default function App() {
     >
       {/* Desktop/Tablet Right-Side Sidebar starting at top-0 (محاذية للأعلى مقابل الشريط العلوي ولا تنغلق عند فتح الصناديق) */}
       <aside
-        className={`hidden md:flex md:flex-col shrink-0 bg-slate-900 text-slate-100 border-l border-slate-800 shadow-lg sticky top-0 h-screen overflow-y-auto overflow-x-hidden select-none z-[70] transition-all duration-200 ${
+        className={`print:hidden hidden md:flex md:flex-col shrink-0 bg-slate-900 text-slate-100 border-l border-slate-800 shadow-lg sticky top-0 h-screen overflow-y-auto overflow-x-hidden select-none z-[70] transition-all duration-200 ${
           isSidebarCollapsed ? 'w-16' : 'w-[14.5rem]'
         }`}
       >
@@ -4975,21 +4976,21 @@ export default function App() {
             ) : (
               /* Admin Home Screen: Full-Permission Application Control Dashboard */
               <div className="space-y-3 sm:space-y-4">
-                <div className="bg-white border border-slate-200 rounded-2xl p-3 sm:p-4 shadow-sm flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+                <div className="print:hidden bg-white border border-slate-300 rounded-2xl p-3 sm:p-4 shadow-sm flex flex-col lg:flex-row lg:items-center justify-between gap-3">
                   <div className="flex items-center gap-2.5 min-w-0">
-                    <div className="p-2 rounded-xl bg-amber-50 text-amber-600 border border-amber-200 shrink-0">
+                    <div className="p-2 rounded-xl bg-amber-50 text-amber-700 border border-amber-300 shrink-0">
                       <ShieldCheck className="w-5 h-5" />
                     </div>
                     <div className="min-w-0">
                       <div className="flex items-center gap-2 flex-wrap">
-                        <h2 className="text-sm sm:text-base font-black text-slate-900">
+                        <h2 className="text-sm sm:text-base font-black text-black">
                           {isAr ? 'لوحة قيادة التطبيق' : 'Application Control Dashboard'}
                         </h2>
-                        <span className="text-[10px] font-black px-2 py-0.5 rounded-md bg-emerald-100 text-emerald-800 border border-emerald-200">
+                        <span className="text-[11px] font-black px-2 py-0.5 rounded-md bg-emerald-100 text-black border border-emerald-400">
                           {isAr ? 'كامل الصلاحيات مفعلة' : 'Full Permissions Active'}
                         </span>
                       </div>
-                      <p className="text-[11px] text-slate-500 font-bold truncate">
+                      <p className="text-xs text-black font-bold truncate">
                         {isAr
                           ? 'تحكم شامل بجميع الأقسام، المبيعات، الصناديق، المخزن، المندوبين، واستعلامات السيرفر'
                           : 'Full control over customers, sales, funds, inventory, reps & server sync'}
@@ -4997,6 +4998,14 @@ export default function App() {
                     </div>
                   </div>
                   <div className="flex items-center gap-1.5 flex-wrap">
+                    <button
+                      type="button"
+                      onClick={() => triggerA4PagePrint()}
+                      className="px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-black text-white text-xs font-black inline-flex items-center gap-1.5 cursor-pointer shadow-2xs"
+                    >
+                      <Printer className="w-3.5 h-3.5" />
+                      <span>{isAr ? 'طباعة A4' : 'Print A4'}</span>
+                    </button>
                     <button
                       type="button"
                       onClick={() => {
@@ -5030,7 +5039,7 @@ export default function App() {
                       className={`px-2.5 py-1.5 rounded-xl text-xs font-black inline-flex items-center gap-1.5 cursor-pointer shadow-2xs ${
                         paymentConflicts.filter((c) => c.status === 'pending_review').length > 0
                           ? 'bg-rose-600 hover:bg-rose-700 text-white'
-                          : 'bg-slate-100 hover:bg-slate-200 dark:bg-slate-700 dark:hover:bg-slate-600 text-slate-700 dark:text-slate-200'
+                          : 'bg-slate-100 hover:bg-slate-200 text-black border border-slate-300'
                       }`}
                     >
                       <ShieldAlert className="w-3.5 h-3.5" />
@@ -5044,7 +5053,7 @@ export default function App() {
                     <button
                       type="button"
                       onClick={() => setIsBackgroundSyncOpen(true)}
-                      className="px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-700 dark:hover:bg-slate-600 text-slate-700 dark:text-slate-200 text-xs font-black inline-flex items-center gap-1.5 cursor-pointer shadow-2xs"
+                      className="px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-black border border-slate-300 text-xs font-black inline-flex items-center gap-1.5 cursor-pointer shadow-2xs"
                     >
                       <RefreshCw className="w-3.5 h-3.5" />
                       <span>{isAr ? 'المزامنة' : 'Sync'}</span>
@@ -5407,12 +5416,29 @@ export default function App() {
                 </div>
 
                 {/* Desktop/Tablet Home Workspace: Live Customers Rows Table directly on Home */}
-                <div className="hidden md:block space-y-3 pb-16">
+                <div className="hidden md:block print:block space-y-3 pb-16 print:pb-0">
+                  {/* A4 Printable Header for Home Customers Table */}
+                  <div className="hidden print:block pb-3 mb-2 border-b-2 border-black text-black">
+                    <div className="flex items-center justify-between">
+                      <div>
+                        <h1 className="text-lg font-black text-black">
+                          {isAr ? 'كشف الزبائن والأقساط - الرئيسية' : 'Customers & Installments Report'}
+                        </h1>
+                        <p className="text-xs font-bold text-black">
+                          {isAr ? `القائمة: ${selectedListId === 'all' ? 'الكل' : (customerLists.find((l) => l.id === selectedListId)?.name || '')}` : ''} • {new Date().toLocaleDateString('en-CA')}
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-4 text-xs font-black text-black">
+                        <span>{isAr ? `العدد: ${filteredContractEntries.length}` : `Count: ${filteredContractEntries.length}`}</span>
+                        <span>{isAr ? `المتبقي الكلي: ${contractsWithLiveBalances.reduce((s, c) => s + Math.max(0, Number(c.remainingBalance) || 0), 0).toLocaleString('en-US')} د.ع` : ''}</span>
+                      </div>
+                    </div>
+                  </div>
                   {filteredContractEntries.length > 0 ? (
-                    <div className="bg-white border border-slate-300 rounded-2xl shadow-sm overflow-x-clip">
-                      <div className="sticky top-14 z-30 rounded-t-2xl overflow-hidden shadow-xs bg-white">
+                    <div className="bg-white border border-slate-300 rounded-2xl shadow-sm overflow-x-clip print:rounded-none print:shadow-none">
+                      <div className="sticky top-14 z-30 rounded-t-2xl overflow-hidden shadow-xs bg-white print:static print:shadow-none">
                         {selectedContractIds.length > 0 && (
-                          <div className="bg-teal-950/95 text-teal-200 border-b border-teal-800 px-3.5 py-2 flex items-center justify-between text-xs font-black">
+                          <div className="print:hidden bg-slate-100 text-black border-b border-slate-300 px-3.5 py-2 flex items-center justify-between text-xs font-black">
                             <div className="flex items-center gap-2">
                               <span className="bg-teal-600 text-white px-2 py-0.5 rounded-md font-mono">
                                 {selectedContractIds.length}
@@ -5424,7 +5450,7 @@ export default function App() {
                                 <button
                                   type="button"
                                   onClick={() => setIsBulkMoveModalOpen(true)}
-                                  className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-teal-800 hover:bg-teal-700 text-white text-xs font-bold transition-colors cursor-pointer"
+                                  className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-teal-700 hover:bg-teal-800 text-white text-xs font-bold transition-colors cursor-pointer"
                                 >
                                   <ArrowRightLeft className="w-3.5 h-3.5" />
                                   <span>{isAr ? 'نقل المحدد' : 'Move Selected'}</span>
@@ -5434,7 +5460,7 @@ export default function App() {
                                 <button
                                   type="button"
                                   onClick={handleBulkDeleteContracts}
-                                  className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold transition-colors cursor-pointer"
+                                  className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold transition-colors cursor-pointer"
                                 >
                                   <Trash2 className="w-3.5 h-3.5" />
                                   <span>{isAr ? 'حذف المحدد' : 'Delete Selected'}</span>
@@ -5443,43 +5469,54 @@ export default function App() {
                               <button
                                 type="button"
                                 onClick={() => setSelectedContractIds([])}
-                                className="text-slate-300 hover:text-white text-xs font-bold px-2 py-1 cursor-pointer"
+                                className="text-black hover:underline text-xs font-bold px-2 py-1 cursor-pointer"
                               >
                                 {isAr ? 'إلغاء التحديد' : 'Deselect'}
                               </button>
                             </div>
                           </div>
                         )}
-                        <div className="grid grid-cols-[5.5rem_minmax(7rem,1.4fr)_minmax(5rem,0.95fr)_5.25rem_5.75rem_5.75rem_5.75rem_6.5rem_minmax(7.5rem,1.15fr)] items-center gap-2.5 px-2.5 py-2.5 bg-slate-100 text-slate-900 border-b border-slate-300 text-[11px] font-black">
-                          <div className="flex items-center gap-1.5 border-l border-slate-300 pl-2">
+                        <div className="grid grid-cols-[6.25rem_minmax(8rem,1.4fr)_minmax(5rem,0.9fr)_5.5rem_5.75rem_5.75rem_5.75rem_6.5rem_minmax(10.5rem,1.35fr)] print:grid-cols-[4.75rem_minmax(7rem,1.5fr)_minmax(4.5rem,0.9fr)_5rem_5.25rem_5.25rem_5.25rem_6rem] items-center gap-2.5 px-3 py-2.5 bg-slate-100 text-black border-b-2 border-slate-300 text-xs font-black">
+                          <div className="flex items-center gap-2 border-l-2 border-slate-300 pl-3">
                             <input
                               type="checkbox"
                               checked={filteredContractEntries.length > 0 && filteredContractEntries.every(({ contract }) => selectedContractIds.includes(contract.id))}
                               onChange={handleToggleSelectAllContracts}
-                              className="w-4 h-4 rounded border-slate-400 text-teal-600 focus:ring-teal-500 cursor-pointer shrink-0"
+                              className="print:hidden w-4 h-4 rounded border-slate-500 text-teal-600 focus:ring-teal-500 cursor-pointer shrink-0"
                               title={isAr ? 'تحديد الكل' : 'Select All'}
                             />
                             <button
                               type="button"
                               onClick={handleToggleAllCards}
-                              className={`p-1 rounded-md border transition-colors cursor-pointer ${
+                              className={`print:hidden p-1 rounded-md border transition-colors cursor-pointer ${
                                 allCardsExpanded
                                   ? 'bg-teal-600 text-white border-teal-500'
-                                  : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-200'
+                                  : 'bg-white text-black border-slate-300 hover:bg-slate-200'
                               }`}
                             >
                               {allCardsExpanded ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
                             </button>
                             <span>#</span>
                           </div>
-                          <div className="pr-2">{isAr ? 'الزبون' : 'Customer'}</div>
+                          <div className="pr-3">{isAr ? 'الزبون' : 'Customer'}</div>
                           <div>{isAr ? 'المادة' : 'Item'}</div>
                           <div>{isAr ? 'القسط' : 'Installment'}</div>
                           <div>{isAr ? 'الواصل' : 'Paid'}</div>
                           <div>{isAr ? 'سعر البيع' : 'Sale Price'}</div>
                           <div>{isAr ? 'الباقي' : 'Remaining'}</div>
                           <div>{isAr ? 'رقم الهاتف' : 'Phone'}</div>
-                          <div className="text-left">{isAr ? 'الإجراءات' : 'Actions'}</div>
+                          <div className="print:hidden flex items-center justify-end gap-2">
+                            <span>{isAr ? 'الإجراءات' : 'Actions'}</span>
+                            <button
+                              type="button"
+                              onClick={() => triggerA4PagePrint()}
+                              className="h-7 px-2.5 rounded-lg bg-slate-900 hover:bg-black text-white text-[11px] font-black inline-flex items-center gap-1 cursor-pointer shrink-0"
+                              title={isAr ? 'طباعة القائمة A4' : 'Print A4'}
+                            >
+                              <Printer className="w-3.5 h-3.5" />
+                              <span>{isAr ? 'طباعة A4' : 'Print A4'}</span>
+                            </button>
+                          </div>
                         </div>
                       </div>
                       <div className="divide-y divide-slate-200 rounded-b-2xl overflow-hidden bg-white">
@@ -5543,7 +5580,7 @@ export default function App() {
                   )}
 
                   {/* Pinned Bottom Summary Row for Desktop Home (matched to dark slate-900 sidebar) */}
-                  <div className="fixed bottom-0 left-0 right-0 md:right-[var(--sidebar-offset,14.5rem)] z-30 bg-slate-900/95 backdrop-blur-md border-t border-slate-800 shadow-lg px-4 py-2 transition-all duration-200">
+                  <div className="print:hidden fixed bottom-0 left-0 right-0 md:right-[var(--sidebar-offset,14.5rem)] z-30 bg-slate-900/95 backdrop-blur-md border-t border-slate-800 shadow-lg px-4 py-2 transition-all duration-200">
                     <div className="max-w-full mx-auto grid grid-cols-4 gap-3 items-center text-xs">
                       <div className="flex items-center justify-between gap-2 bg-slate-800 border border-slate-700 rounded-xl px-3 py-1.5">
                         <span className="font-extrabold text-slate-400 truncate">
@@ -5651,13 +5688,69 @@ export default function App() {
           const totalRemaining = filteredContracts.reduce((sum, c) => sum + Math.max(0, Number(c.remainingBalance) || 0), 0);
 
           return (
-            <div className="space-y-2.5 pb-20 sm:pb-16">
+            <div className="space-y-2.5 pb-20 sm:pb-16 print:pb-0">
+              {/* Printable A4 Header for Customers Tab */}
+              <div className="hidden print:block pb-3 mb-2 border-b-2 border-black text-black">
+                <div className="flex items-center justify-between">
+                  <div>
+                    <h1 className="text-lg font-black text-black">
+                      {isAr ? 'كشف الزبائن والأقساط' : 'Customers & Installments Report'}
+                    </h1>
+                    <p className="text-xs font-bold text-black">
+                      {isAr ? `القائمة: ${selectedListId === 'all' ? 'الكل' : (customerLists.find((l) => l.id === selectedListId)?.name || '')}` : ''} • {new Date().toLocaleDateString('en-CA')}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-4 text-xs font-black text-black">
+                    <span>{isAr ? `العدد: ${filteredContractEntries.length}` : `Count: ${filteredContractEntries.length}`}</span>
+                    <span>{isAr ? `المبيعات: ${totalValue.toLocaleString('en-US')} د.ع` : ''}</span>
+                    <span>{isAr ? `الواصل: ${totalPaid.toLocaleString('en-US')} د.ع` : ''}</span>
+                    <span>{isAr ? `المتبقي: ${totalRemaining.toLocaleString('en-US')} د.ع` : ''}</span>
+                  </div>
+                </div>
+              </div>
+
+              {/* Action Toolbar for Customers View (Visible Screen Only) */}
+              <div className="print:hidden bg-white border border-slate-300 rounded-2xl px-3.5 py-2.5 flex items-center justify-between gap-2 flex-wrap shadow-xs">
+                <div className="flex items-center gap-2">
+                  <Users className="w-4 h-4 text-black shrink-0" />
+                  <h2 className="text-sm font-black text-black">
+                    {isAr ? 'قائمة الزبائن' : 'Customers List'}
+                  </h2>
+                  <span className="text-xs font-black px-2 py-0.5 rounded-lg bg-slate-100 border border-slate-300 text-black tabular-nums">
+                    {filteredContractEntries.length}
+                  </span>
+                </div>
+                <div className="flex items-center gap-2">
+                  {canSell && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditingContract(null);
+                        setIsFormModalOpen(true);
+                      }}
+                      className="h-9 px-3 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-black inline-flex items-center gap-1.5 cursor-pointer shadow-2xs"
+                    >
+                      <UserPlus className="w-3.5 h-3.5" />
+                      <span>{isAr ? 'زبون جديد' : 'New Customer'}</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => triggerA4PagePrint()}
+                    className="h-9 px-3.5 rounded-xl bg-slate-900 hover:bg-black text-white text-xs font-black inline-flex items-center gap-1.5 cursor-pointer shadow-2xs"
+                  >
+                    <Printer className="w-4 h-4" />
+                    <span>{isAr ? 'طباعة A4' : 'Print A4'}</span>
+                  </button>
+                </div>
+              </div>
+
               {/* Pinned Sticky Table Column Headers directly beneath unified top bar */}
-              <div className="sticky top-14 z-30 pt-1 bg-white/95 backdrop-blur-xs">
+              <div className="sticky top-14 z-30 pt-1 bg-white print:static print:pt-0">
                 {filteredContractEntries.length > 0 && (
-                  <div className="rounded-t-2xl overflow-hidden border border-slate-300 bg-slate-100 text-slate-900 shadow-sm">
+                  <div className="rounded-t-2xl overflow-hidden border border-slate-300 bg-slate-100 text-black shadow-sm print:rounded-none print:shadow-none">
                     {selectedContractIds.length > 0 && (
-                      <div className="bg-teal-950/95 text-teal-200 border-b border-teal-800 px-3.5 py-2 flex items-center justify-between text-xs font-black">
+                      <div className="print:hidden bg-slate-100 text-black border-b border-slate-300 px-3.5 py-2 flex items-center justify-between text-xs font-black">
                         <div className="flex items-center gap-2">
                           <span className="bg-teal-600 text-white px-2 py-0.5 rounded-md font-mono">
                             {selectedContractIds.length}
@@ -5669,7 +5762,7 @@ export default function App() {
                             <button
                               type="button"
                               onClick={() => setIsBulkMoveModalOpen(true)}
-                              className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-teal-800 hover:bg-teal-700 text-white text-xs font-bold transition-colors cursor-pointer"
+                              className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-teal-700 hover:bg-teal-800 text-white text-xs font-bold transition-colors cursor-pointer"
                             >
                               <ArrowRightLeft className="w-3.5 h-3.5" />
                               <span>{isAr ? 'نقل المحدد' : 'Move Selected'}</span>
@@ -5679,7 +5772,7 @@ export default function App() {
                             <button
                               type="button"
                               onClick={handleBulkDeleteContracts}
-                              className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold transition-colors cursor-pointer"
+                              className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold transition-colors cursor-pointer"
                             >
                               <Trash2 className="w-3.5 h-3.5" />
                               <span>{isAr ? 'حذف المحدد' : 'Delete Selected'}</span>
@@ -5688,7 +5781,7 @@ export default function App() {
                           <button
                             type="button"
                             onClick={() => setSelectedContractIds([])}
-                            className="text-slate-300 hover:text-white text-xs font-bold px-2 py-1 cursor-pointer"
+                            className="text-black hover:underline text-xs font-bold px-2 py-1 cursor-pointer"
                           >
                             {isAr ? 'إلغاء التحديد' : 'Deselect'}
                           </button>
@@ -5696,46 +5789,46 @@ export default function App() {
                       </div>
                     )}
                     {/* Desktop Table Header Row */}
-                    <div className="hidden md:grid md:grid-cols-[5.5rem_minmax(7rem,1.4fr)_minmax(5rem,0.95fr)_5.25rem_5.75rem_5.75rem_5.75rem_6.5rem_minmax(7.5rem,1.15fr)] items-center gap-2.5 px-2.5 py-2.5 text-[11px] font-black border-b border-slate-300">
-                      <div className="flex items-center gap-1.5 border-l border-slate-300 pl-2">
+                    <div className="hidden md:grid md:grid-cols-[6.25rem_minmax(8rem,1.4fr)_minmax(5rem,0.9fr)_5.5rem_5.75rem_5.75rem_5.75rem_6.5rem_minmax(10.5rem,1.35fr)] print:grid print:grid-cols-[4.75rem_minmax(7rem,1.5fr)_minmax(4.5rem,0.9fr)_5rem_5.25rem_5.25rem_5.25rem_6rem] items-center gap-2.5 px-3 py-2.5 text-xs font-black text-black border-b-2 border-slate-300">
+                      <div className="flex items-center gap-2 border-l-2 border-slate-300 pl-3">
                         <input
                           type="checkbox"
                           checked={filteredContractEntries.length > 0 && filteredContractEntries.every(({ contract }) => selectedContractIds.includes(contract.id))}
                           onChange={handleToggleSelectAllContracts}
-                          className="w-4 h-4 rounded border-slate-400 text-teal-600 focus:ring-teal-500 cursor-pointer shrink-0"
+                          className="print:hidden w-4 h-4 rounded border-slate-500 text-teal-600 focus:ring-teal-500 cursor-pointer shrink-0"
                           title={isAr ? 'تحديد الكل' : 'Select All'}
                         />
                         <button
                           type="button"
                           onClick={handleToggleAllCards}
                           title={allCardsExpanded ? (isAr ? 'طي التفاصيل للكل' : 'Collapse All') : (isAr ? 'إظهار التفاصيل للكل' : 'Expand All')}
-                          className={`p-1 rounded-md border transition-colors cursor-pointer ${
+                          className={`print:hidden p-1 rounded-md border transition-colors cursor-pointer ${
                             allCardsExpanded
                               ? 'bg-teal-600 text-white border-teal-500'
-                              : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-200'
+                              : 'bg-white text-black border-slate-300 hover:bg-slate-200'
                           }`}
                         >
                           {allCardsExpanded ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
                         </button>
                         <span>#</span>
                       </div>
-                      <div className="pr-2">{isAr ? 'الزبون' : 'Customer'}</div>
+                      <div className="pr-3">{isAr ? 'الزبون' : 'Customer'}</div>
                       <div>{isAr ? 'المادة' : 'Item'}</div>
                       <div>{isAr ? 'القسط' : 'Installment'}</div>
                       <div>{isAr ? 'الواصل' : 'Paid'}</div>
                       <div>{isAr ? 'سعر البيع' : 'Sale Price'}</div>
                       <div>{isAr ? 'الباقي' : 'Remaining'}</div>
                       <div>{isAr ? 'رقم الهاتف' : 'Phone'}</div>
-                      <div className="text-left">{isAr ? 'الإجراءات' : 'Actions'}</div>
+                      <div className="print:hidden text-left">{isAr ? 'الإجراءات' : 'Actions'}</div>
                     </div>
 
                     {/* Mobile Compact Header Bar */}
-                    <div className="flex md:hidden items-center justify-between px-3 py-2 text-[11px] font-black text-slate-900">
+                    <div className="flex md:hidden print:hidden items-center justify-between px-3 py-2 text-xs font-black text-black">
                       <span>{isAr ? `صفوف الزبائن (${filteredContractEntries.length})` : `Customers (${filteredContractEntries.length})`}</span>
                       <button
                         type="button"
                         onClick={handleToggleAllCards}
-                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-white border border-slate-300 text-[10px] font-extrabold text-slate-800"
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-white border border-slate-300 text-xs font-black text-black"
                       >
                         {allCardsExpanded ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
                         <span>{allCardsExpanded ? (isAr ? 'إخفاء التفاصيل' : 'Less') : (isAr ? 'تفاصيل البيع' : 'Details')}</span>
@@ -5747,7 +5840,7 @@ export default function App() {
 
               {/* Customers Rows Data Table */}
               {filteredContractEntries.length > 0 ? (
-                <div className="bg-white border border-slate-300 rounded-b-2xl -mt-2.5 shadow-sm overflow-hidden">
+                <div className="bg-white border border-slate-300 rounded-b-2xl -mt-2.5 shadow-sm overflow-hidden print:rounded-none print:shadow-none print:mt-0">
                   {/* Customer Rows */}
                   <div className="divide-y divide-slate-200">
                     {filteredContractEntries.map(({ contract, distanceMeters }, index) => (
@@ -5810,7 +5903,7 @@ export default function App() {
               )}
 
               {/* Fixed Bottom Summary Title Row for Customers View (matched to dark slate-900 sidebar) */}
-              <div className="fixed bottom-0 left-0 right-0 md:right-[var(--sidebar-offset,14.5rem)] z-30 bg-slate-900/95 backdrop-blur-md border-t border-slate-800 shadow-lg px-3 sm:px-4 py-2 transition-all duration-200">
+              <div className="print:hidden fixed bottom-0 left-0 right-0 md:right-[var(--sidebar-offset,14.5rem)] z-30 bg-slate-900/95 backdrop-blur-md border-t border-slate-800 shadow-lg px-3 sm:px-4 py-2 transition-all duration-200">
                 <div className="max-w-full mx-auto grid grid-cols-2 sm:grid-cols-4 gap-2 items-center text-[11px] sm:text-xs">
                   <div className="flex items-center justify-between gap-2 bg-slate-800 border border-slate-700 rounded-xl px-2.5 sm:px-3 py-1.5">
                     <span className="font-extrabold text-slate-400 truncate">
@@ -6207,17 +6300,17 @@ export default function App() {
       />
       {/* Bulk Move Modal */}
       {isBulkMoveModalOpen && (
-        <div className="fixed inset-0 z-[9999] flex items-center justify-center bg-black/60 backdrop-blur-xs p-4 dir-rtl">
-          <div className="bg-slate-900 border border-slate-700 rounded-3xl shadow-2xl w-full max-w-md p-6 space-y-4 animate-in fade-in zoom-in-95 duration-200">
-            <div className="flex items-center justify-between pb-3 border-b border-slate-800">
-              <h3 className="text-base font-black text-slate-100 flex items-center gap-2">
-                <ArrowRightLeft className="w-5 h-5 text-teal-400" />
+        <div className="print:hidden fixed inset-0 z-[9999] flex items-center justify-center bg-black/60 backdrop-blur-xs p-4 dir-rtl">
+          <div className="bg-white border border-slate-300 rounded-3xl shadow-2xl w-full max-w-md p-6 space-y-4 animate-in fade-in zoom-in-95 duration-200">
+            <div className="flex items-center justify-between pb-3 border-b border-slate-200">
+              <h3 className="text-base font-black text-black flex items-center gap-2">
+                <ArrowRightLeft className="w-5 h-5 text-teal-600" />
                 <span>{isAr ? `نقل (${selectedContractIds.length}) عقد إلى قائمة أخرى` : `Move ${selectedContractIds.length} contracts`}</span>
               </h3>
               <button
                 type="button"
                 onClick={() => setIsBulkMoveModalOpen(false)}
-                className="text-slate-400 hover:text-white p-1.5 rounded-xl hover:bg-slate-800 transition-colors cursor-pointer"
+                className="text-black hover:bg-slate-100 p-1.5 rounded-xl transition-colors cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
@@ -6231,10 +6324,10 @@ export default function App() {
                     handleBulkMoveContracts(l.id, l.name);
                     setIsBulkMoveModalOpen(false);
                   }}
-                  className="w-full flex items-center justify-between px-4 py-3 rounded-2xl bg-slate-800 hover:bg-teal-950/60 border border-slate-700 hover:border-teal-600 text-slate-200 hover:text-teal-200 font-bold text-xs transition-colors cursor-pointer"
+                  className="w-full flex items-center justify-between px-4 py-3 rounded-2xl bg-white hover:bg-slate-100 border border-slate-300 hover:border-teal-600 text-black font-black text-xs transition-colors cursor-pointer"
                 >
                   <span>{l.name}</span>
-                  <span className="text-[10px] px-2 py-0.5 rounded-lg bg-slate-700 text-slate-300">
+                  <span className="text-[11px] px-2 py-0.5 rounded-lg bg-slate-100 border border-slate-300 text-black">
                     {isAr ? 'اختيار' : 'Select'}
                   </span>
                 </button>
@@ -6244,7 +6337,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setIsBulkMoveModalOpen(false)}
-                className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 font-bold text-xs cursor-pointer transition-colors"
+                className="px-4 py-2 rounded-xl bg-slate-200 hover:bg-slate-300 text-black font-black text-xs cursor-pointer transition-colors"
               >
                 {isAr ? 'إلغاء' : 'Cancel'}
               </button>
@@ -6263,6 +6356,8 @@ export default function App() {
           {toastMessage}
         </div>
       )}
+      {/* Global A4 Print Orientation Chooser (Portrait / Landscape) */}
+      <A4PrintOrientationModal lang={lang} />
     </div>
   );
 }

@@ -2,10 +2,11 @@ import React, { useState, useEffect } from 'react';
 import { X, Receipt, Printer, Edit2, Trash2, Calendar, Filter, Search, FolderKanban, CheckSquare, Square, Zap, Lock, ShieldCheck, ChevronDown } from 'lucide-react';
 import { PaymentRecord, Language, SalesRepresentative, InstallmentContract, CustomerList } from '../types';
 import { numberToArabicWords } from '../lib/tafqeet';
-import { DEFAULT_DUPLICATE_RECEIPT_WARNING } from '../lib/bluetoothPrinter';
+import { DEFAULT_DUPLICATE_RECEIPT_WARNING, triggerA4PagePrint } from '../lib/bluetoothPrinter';
 import { formatPaymentDateTime, formatPaymentTime, getLocalDateString } from '../lib/dateUtils';
 import { normalizeEntityName } from '../lib/nameHelpers';
 import { getPaymentReceiptBalances } from '../lib/paymentCalculator';
+import { RtlDateField } from './RtlDateField';
 
 interface PaymentsHistoryModalProps {
   isOpen: boolean;
@@ -43,6 +44,7 @@ export const PaymentsHistoryModal: React.FC<PaymentsHistoryModalProps> = ({
   const prevIsOpenRef = React.useRef(false);
   const prevCustomerFilterIdRef = React.useRef<string | null | undefined>(undefined);
   const onCloseRef = React.useRef(onClose);
+  const modalPrintRef = React.useRef<HTMLDivElement>(null);
   useEffect(() => {
     onCloseRef.current = onClose;
   });
@@ -283,55 +285,66 @@ export const PaymentsHistoryModal: React.FC<PaymentsHistoryModalProps> = ({
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-slate-900/65 backdrop-blur-sm animate-in fade-in duration-200 dir-rtl">
       <div
-        className="bg-white dark:bg-slate-800 rounded-3xl w-full max-w-6xl xl:max-w-7xl shadow-2xl border border-slate-200 dark:border-slate-700 overflow-hidden flex flex-col max-h-[92vh]"
+        ref={modalPrintRef}
+        className="bg-white text-black rounded-3xl w-full max-w-6xl xl:max-w-7xl shadow-2xl border border-slate-300 overflow-hidden flex flex-col max-h-[92vh]"
         onClick={(e) => e.stopPropagation()}
       >
-        {/* Compact Top Bar */}
-        <div className="flex items-center justify-between px-4 py-2.5 border-b border-slate-800 bg-slate-900 text-slate-100 shrink-0">
+        {/* Top Bar (White + Black Text + طباعة A4) */}
+        <div className="flex items-center justify-between px-4 py-2.5 border-b border-slate-300 bg-white text-black shrink-0 print:hidden">
           <div className="flex items-center gap-2">
-            <Receipt className="w-4 h-4 text-teal-400" />
-            <span className="text-xs font-black text-slate-100">
+            <Receipt className="w-5 h-5 text-black" />
+            <span className="text-sm sm:text-base font-black text-black">
               {isAr ? 'سجل التسديدات والمقبوضات' : 'Payments History'}
             </span>
           </div>
 
-          <button
-            type="button"
-            onClick={onClose}
-            className="p-1.5 rounded-xl text-slate-300 hover:text-white hover:bg-slate-800 transition-colors cursor-pointer"
-          >
-            <X className="w-5 h-5" />
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => triggerA4PagePrint(modalPrintRef.current)}
+              className="px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-black text-white font-black text-xs inline-flex items-center gap-1.5 shadow-2xs transition-colors cursor-pointer"
+              title={isAr ? 'طباعة سجل التسديدات بحجم A4' : 'Print Payments A4'}
+            >
+              <Printer className="w-4 h-4" />
+              <span>{isAr ? 'طباعة A4' : 'Print A4'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={onClose}
+              className="p-1.5 rounded-xl text-black bg-slate-100 hover:bg-slate-200 border border-slate-300 transition-colors cursor-pointer"
+            >
+              <X className="w-5 h-5" />
+            </button>
+          </div>
         </div>
 
         {/* Filters Bar or Customer Info Header */}
         {customerFilterId ? (
-          <div className="p-3 bg-slate-900 border-b border-slate-800 flex flex-wrap items-center justify-between gap-2 text-xs font-black text-slate-100 shrink-0">
+          <div className="p-3 bg-slate-50 border-b border-slate-300 flex flex-wrap items-center justify-between gap-2 text-xs sm:text-sm font-black text-black shrink-0 print:hidden">
             <div className="flex items-center gap-2 flex-wrap">
-              <span className="w-2.5 h-2.5 rounded-full bg-teal-400 animate-pulse" />
-
-              <span>
+              <span className="w-2.5 h-2.5 rounded-full bg-teal-600" />
+              <span className="text-black font-black">
                 {isAr
                   ? `التسديدات الخاصة بالزبون: ${activeContract?.customerName || payments[0]?.customerName || customerFilterId || 'المحدد'}`
                   : `Payments for: ${activeContract?.customerName || payments[0]?.customerName || customerFilterId || ''}`}
               </span>
             </div>
-            <div className="flex items-center gap-3">
+            <div className="flex items-center gap-3 flex-wrap">
               {activeContract && (
-                <span className="text-xs font-bold text-slate-100 bg-slate-800 border border-slate-700 px-2.5 py-1 rounded-lg flex items-center gap-1.5 flex-wrap">
+                <span className="text-xs sm:text-sm font-black text-black bg-white border border-slate-300 px-3 py-1 rounded-lg flex items-center gap-1.5 flex-wrap">
                   <span>{isAr ? 'الواصل: ' : 'Paid: '}</span>
-                  <span className="font-extrabold text-emerald-400">
+                  <span className="font-black text-black">
                     {formatMoney(Math.min(expectedInstallmentTotal, totalSum))}
                   </span>
                   <span>{' | '}</span>
                   <span>{isAr ? 'الباقي: ' : 'Remaining: '}</span>
-                  <span className="font-extrabold text-rose-400">
+                  <span className="font-black text-black">
                     {formatMoney(Math.max(0, expectedInstallmentTotal - totalSum))}
                   </span>
                   {isExcess && (
                     <>
                       <span>{' | '}</span>
-                      <span className="font-extrabold text-amber-300 bg-amber-950/60 px-2 py-0.5 rounded-md border border-amber-700">
+                      <span className="font-black text-black bg-amber-100 px-2 py-0.5 rounded-md border border-amber-400">
                         {isAr ? `فائض بحوزة المندوب: ${formatMoney(excessAmount)}` : `Excess with rep: ${formatMoney(excessAmount)}`}
                       </span>
                     </>
@@ -342,7 +355,7 @@ export const PaymentsHistoryModal: React.FC<PaymentsHistoryModalProps> = ({
                 <button
                   type="button"
                   onClick={() => onSettleExcessPayment(activeContract.id, activeContract.customerName)}
-                  className="px-3 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-black shadow-xs flex items-center gap-1.5 cursor-pointer animate-pulse"
+                  className="px-3 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-black shadow-xs flex items-center gap-1.5 cursor-pointer"
                   title={isAr ? 'تسوية وتصفير الحساب فوراً وإرجاع الفائض' : 'Settle excess payment'}
                 >
                   <ShieldCheck className="w-3.5 h-3.5" />
@@ -350,7 +363,7 @@ export const PaymentsHistoryModal: React.FC<PaymentsHistoryModalProps> = ({
                 </button>
               )}
               {activeContract?.itemName && (
-                <span className="text-[11px] font-bold text-teal-300">
+                <span className="text-xs font-black text-black bg-white border border-slate-300 px-2.5 py-1 rounded-lg">
                   {isAr
                     ? `المادة: ${activeContract.itemName}`
                     : `Item: ${activeContract.itemName}`}
@@ -359,20 +372,20 @@ export const PaymentsHistoryModal: React.FC<PaymentsHistoryModalProps> = ({
             </div>
           </div>
         ) : (
-          <div className="p-2.5 bg-slate-900 border-b border-slate-800 text-slate-100 print:hidden shrink-0 space-y-1.5">
+          <div className="p-2.5 bg-slate-50 border-b border-slate-300 text-black print:hidden shrink-0 space-y-2">
             {/* Row 1: The 3 Filter Controls (List, From Date, To Date) strictly in 1 row */}
-            <div className="grid grid-cols-3 gap-1.5 text-[10px] sm:text-[11px] w-full">
+            <div className="grid grid-cols-3 gap-2 text-xs w-full">
               {/* 1. Customer List Selector */}
-              <div className="relative flex items-center justify-between gap-0.5 bg-slate-800 px-2 py-1.5 rounded-xl border border-slate-700 shadow-2xs w-full min-w-0">
-                <span className="font-extrabold text-slate-400 text-[9px] sm:text-[10px] shrink-0">
+              <div className="relative flex items-center justify-between gap-1 bg-white px-2.5 py-2 rounded-xl border border-slate-300 shadow-2xs w-full min-w-0">
+                <span className="font-black text-black text-[11px] sm:text-xs shrink-0">
                   {isAr ? 'القائمة:' : 'List:'}
                 </span>
-                <span className="font-bold text-slate-100 text-[10px] sm:text-[11px] truncate min-w-0 flex-1 text-center">
+                <span className="font-bold text-black text-xs truncate min-w-0 flex-1 text-center">
                   {filterListId === 'all'
                     ? (isAr ? 'جميع القوائم' : 'All Lists')
                     : (customerLists.find((l) => l.id === filterListId)?.name || (isAr ? 'قائمة' : 'List'))}
                 </span>
-                <ChevronDown className="w-3 h-3 text-slate-400 shrink-0 pointer-events-none" />
+                <ChevronDown className="w-3.5 h-3.5 text-black shrink-0 pointer-events-none" />
                 <select
                   value={filterListId}
                   onChange={(e) => setFilterListId(e.target.value)}
@@ -389,51 +402,37 @@ export const PaymentsHistoryModal: React.FC<PaymentsHistoryModalProps> = ({
               </div>
 
               {/* 2. Start Date */}
-              <div className="relative flex items-center gap-1 bg-slate-800 px-2 py-1 rounded-xl border border-slate-700 shadow-2xs w-full min-w-0">
-                <div className="flex items-center gap-0.5 shrink-0">
-                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 shrink-0" />
-                  <span className="text-[8.5px] sm:text-[10px] font-black text-slate-300 whitespace-nowrap">
-                    {isAr ? 'من:' : 'From:'}
-                  </span>
-                </div>
-                <input
-                  type="date"
-                  value={startDate}
-                  onChange={(e) => setStartDate(e.target.value)}
-                  className="bg-transparent text-slate-100 font-mono text-xs focus:outline-none cursor-pointer w-full text-left"
-                  title={isAr ? 'من تاريخ' : 'From Date'}
-                />
-              </div>
+              <RtlDateField
+                value={startDate}
+                onChange={setStartDate}
+                label={isAr ? 'من:' : 'From:'}
+                iconClassName="text-emerald-700"
+                isAr={isAr}
+                title={isAr ? 'من تاريخ' : 'From Date'}
+              />
 
               {/* 3. End Date */}
-              <div className="relative flex items-center gap-1 bg-slate-800 px-2 py-1 rounded-xl border border-slate-700 shadow-2xs w-full min-w-0">
-                <div className="flex items-center gap-0.5 shrink-0">
-                  <span className="w-1.5 h-1.5 rounded-full bg-teal-400 shrink-0" />
-                  <span className="text-[8.5px] sm:text-[10px] font-black text-slate-300 whitespace-nowrap">
-                    {isAr ? 'إلى:' : 'To:'}
-                  </span>
-                </div>
-                <input
-                  type="date"
-                  value={endDate}
-                  onChange={(e) => setEndDate(e.target.value)}
-                  className="bg-transparent text-slate-100 font-mono text-xs focus:outline-none cursor-pointer w-full text-left"
-                  title={isAr ? 'إلى تاريخ' : 'To Date'}
-                />
-              </div>
+              <RtlDateField
+                value={endDate}
+                onChange={setEndDate}
+                label={isAr ? 'إلى:' : 'To:'}
+                iconClassName="text-teal-700"
+                isAr={isAr}
+                title={isAr ? 'إلى تاريخ' : 'To Date'}
+              />
             </div>
 
             {/* Row 2: Search Box and Bulk/Reset actions */}
-            <div className="flex items-center gap-1.5 w-full">
+            <div className="flex items-center gap-2 w-full">
               {/* Search Query */}
-              <div className="flex items-center gap-1.5 bg-slate-800 px-2.5 py-1.5 rounded-xl border border-slate-700 flex-1 min-w-0 shadow-2xs">
-                <Search className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+              <div className="flex items-center gap-2 bg-white px-3 py-2 rounded-xl border border-slate-300 flex-1 min-w-0 shadow-2xs">
+                <Search className="w-4 h-4 text-black shrink-0" />
                 <input
                   type="text"
                   value={filterQuery}
                   onChange={(e) => setFilterQuery(e.target.value)}
                   placeholder={isAr ? 'بحث بالاسم، المندوب، ملاحظة...' : 'Search name, rep, note...'}
-                  className="w-full bg-transparent font-semibold text-slate-100 focus:outline-none placeholder:text-slate-400 text-[11px]"
+                  className="w-full bg-transparent font-bold text-black focus:outline-none placeholder:text-slate-500 text-xs sm:text-sm"
                 />
               </div>
 
@@ -447,7 +446,7 @@ export const PaymentsHistoryModal: React.FC<PaymentsHistoryModalProps> = ({
                     setEndDate('');
                     setFilterQuery('');
                   }}
-                  className="px-2.5 py-1.5 rounded-xl bg-slate-800 border border-slate-700 text-slate-200 font-bold hover:bg-slate-700 text-[10px] sm:text-[11px] transition-colors shrink-0 whitespace-nowrap cursor-pointer shadow-2xs"
+                  className="px-3 py-2 rounded-xl bg-white border border-slate-300 text-black font-black hover:bg-slate-100 text-xs transition-colors shrink-0 whitespace-nowrap cursor-pointer shadow-2xs"
                 >
                   {isAr ? 'إعادة ضبط' : 'Reset'}
                 </button>
@@ -463,10 +462,10 @@ export const PaymentsHistoryModal: React.FC<PaymentsHistoryModalProps> = ({
                       setSelectedPaymentIds(filtered.map((p) => p.id));
                     }
                   }}
-                  className={`px-2.5 py-1.5 rounded-xl font-extrabold text-[10px] sm:text-[11px] transition-colors flex items-center gap-1 shadow-2xs cursor-pointer shrink-0 whitespace-nowrap ${
+                  className={`px-3 py-2 rounded-xl font-black text-xs transition-colors flex items-center gap-1 shadow-2xs cursor-pointer shrink-0 whitespace-nowrap ${
                     selectedPaymentIds.length === filtered.length && filtered.length > 0
                       ? 'bg-amber-500 text-white hover:bg-amber-600'
-                      : 'bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-700'
+                      : 'bg-white hover:bg-slate-100 text-black border border-slate-300'
                   }`}
                 >
                   {selectedPaymentIds.length === filtered.length && filtered.length > 0 ? (
@@ -484,29 +483,33 @@ export const PaymentsHistoryModal: React.FC<PaymentsHistoryModalProps> = ({
               )}
 
               {canEditPayment && (onUpdateMultiplePaymentsDate || onUpdatePayment) && selectedPaymentIds.length > 0 && !confirmBulkDelete && (
-                <div
-                  className="relative px-2 py-1 rounded-xl font-black text-[10px] sm:text-[11px] bg-blue-600 hover:bg-blue-700 text-white transition-colors flex items-center gap-1 shadow-2xs cursor-pointer shrink-0 whitespace-nowrap animate-in fade-in"
-                  title={isAr ? 'تغيير تاريخ جميع التسديدات المحددة' : 'Change date for selected payments'}
-                >
-                  {isBulkUpdatingDate ? (
-                    <span className="w-3 h-3 border-2 border-white border-t-transparent rounded-full animate-spin" />
-                  ) : (
-                    <Calendar className="w-3.5 h-3.5" />
+                <RtlDateField
+                  value=""
+                  disabled={isBulkUpdatingDate}
+                  isAr={isAr}
+                  allowClear={false}
+                  onChange={(val) => {
+                    if (val) {
+                      handleBulkDateChange(val);
+                    }
+                  }}
+                  customTrigger={({ open }) => (
+                    <button
+                      type="button"
+                      disabled={isBulkUpdatingDate}
+                      onClick={open}
+                      className="px-2 py-1 rounded-xl font-black text-[10px] sm:text-[11px] bg-blue-600 hover:bg-blue-700 text-white transition-colors flex items-center gap-1 shadow-2xs cursor-pointer shrink-0 whitespace-nowrap animate-in fade-in"
+                      title={isAr ? 'تغيير تاريخ جميع التسديدات المحددة' : 'Change date for selected payments'}
+                    >
+                      {isBulkUpdatingDate ? (
+                        <span className="w-3 h-3 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                      ) : (
+                        <Calendar className="w-3.5 h-3.5" />
+                      )}
+                      <span>{isAr ? 'تاريخ' : 'Date'}</span>
+                    </button>
                   )}
-                  <span>{isAr ? 'تاريخ' : 'Date'}</span>
-                  <input
-                    type="date"
-                    value=""
-                    disabled={isBulkUpdatingDate}
-                    onChange={(e) => {
-                      if (e.target.value) {
-                        handleBulkDateChange(e.target.value);
-                      }
-                    }}
-                    className="absolute inset-0 opacity-0 w-full h-full cursor-pointer z-10"
-                    title={isAr ? 'اختر تاريخاً لتطبيقه على المحدد' : 'Pick date for selected'}
-                  />
-                </div>
+                />
               )}
 
               {canDelete && selectedPaymentIds.length > 0 && !confirmBulkDelete && (
@@ -524,12 +527,35 @@ export const PaymentsHistoryModal: React.FC<PaymentsHistoryModalProps> = ({
         )}
 
         {/* Table Content */}
-        <div className="p-4 overflow-y-auto flex-1">
+        <div className="p-3 sm:p-4 overflow-y-auto print:overflow-visible flex-1 bg-white text-black">
+          {/* Printable A4 Header */}
+          <div className="hidden print:block text-center border-b-2 border-black pb-3 mb-3">
+            <h1 className="text-xl font-black text-black">
+              {isAr ? 'سجل التسديدات والمقبوضات' : 'Payments History Report'}
+            </h1>
+            <p className="text-xs font-bold text-black mt-1">
+              {customerFilterId
+                ? `${isAr ? 'الزبون:' : 'Customer:'} ${activeContract?.customerName || payments[0]?.customerName || ''}`
+                : startDate || endDate
+                ? `${isAr ? 'الفترة:' : 'Range:'} ${startDate || '—'} ${isAr ? 'إلى' : 'to'} ${endDate || '—'}`
+                : (isAr ? 'جميع التسديدات المسجلة' : 'All Recorded Payments')}
+            </p>
+            <div className="mt-2 grid grid-cols-3 gap-2 border border-black p-2 rounded-lg text-xs font-black text-black">
+              <div>{isAr ? 'عدد الوصلات:' : 'Count:'} {filtered.length.toLocaleString('en-US')}</div>
+              <div>{isAr ? 'إجمالي المقبوضات:' : 'Total:'} {formatMoney(totalSum)}</div>
+              <div>
+                {activeContract
+                  ? `${isAr ? 'المتبقي:' : 'Remaining:'} ${formatMoney(Math.max(0, expectedInstallmentTotal - totalSum))}`
+                  : `${isAr ? 'تاريخ الطباعة:' : 'Printed:'} ${getLocalDateString()}`}
+              </div>
+            </div>
+          </div>
+
           {canSelectPayments && selectedPaymentIds.length > 0 && (
-            <div className="mb-3 p-3 bg-rose-500/10 dark:bg-rose-950/20 border border-rose-300 dark:border-rose-800 rounded-2xl flex flex-wrap items-center justify-between gap-3 animate-in fade-in duration-200">
+            <div className="mb-3 p-3 bg-rose-50 border border-rose-300 rounded-2xl flex flex-wrap items-center justify-between gap-3 animate-in fade-in duration-200 print:hidden">
               <div className="flex items-center gap-2">
                 <span className="w-2 h-2 rounded-full bg-rose-600 animate-pulse" />
-                <p className="text-xs font-black text-rose-800 dark:text-rose-200">
+                <p className="text-xs font-black text-rose-900">
                   {isAr
                     ? `تم تحديد (${selectedPaymentIds.length}) دفعة للتسديد`
                     : `Selected (${selectedPaymentIds.length}) payments`}
@@ -540,47 +566,51 @@ export const PaymentsHistoryModal: React.FC<PaymentsHistoryModalProps> = ({
                   type="button"
                   onClick={() => setSelectedPaymentIds([])}
                   disabled={isBulkUpdatingDate || isBulkDeleting}
-                  className="px-3 py-1.5 rounded-xl text-xs font-bold bg-slate-100 hover:bg-slate-200 text-slate-700 dark:bg-slate-800 dark:hover:bg-slate-700 dark:text-slate-300"
+                  className="px-3 py-1.5 rounded-xl text-xs font-bold bg-white hover:bg-slate-100 text-black border border-slate-300"
                 >
                   {isAr ? 'إلغاء التحديد' : 'Deselect All'}
                 </button>
 
                 {canEditPayment && (onUpdateMultiplePaymentsDate || onUpdatePayment) && !confirmBulkDelete && (
-                  <div
-                    className="relative px-3 py-1.5 rounded-xl text-xs font-black bg-blue-600 hover:bg-blue-700 text-white shadow-md flex items-center gap-1.5 cursor-pointer"
-                    title={isAr ? 'اختيار تاريخ لتغيير جميع التسديدات المحددة' : 'Pick a date to update all selected payments'}
-                  >
-                    {isBulkUpdatingDate ? (
-                      <span className="w-3.5 h-3.5 border-2 border-white border-t-transparent rounded-full animate-spin" />
-                    ) : (
-                      <Calendar className="w-3.5 h-3.5" />
+                  <RtlDateField
+                    value=""
+                    disabled={isBulkUpdatingDate || isBulkDeleting}
+                    isAr={isAr}
+                    allowClear={false}
+                    onChange={(val) => {
+                      if (val) {
+                        handleBulkDateChange(val);
+                      }
+                    }}
+                    customTrigger={({ open }) => (
+                      <button
+                        type="button"
+                        disabled={isBulkUpdatingDate || isBulkDeleting}
+                        onClick={open}
+                        className="px-3 py-1.5 rounded-xl text-xs font-black bg-blue-600 hover:bg-blue-700 text-white shadow-md flex items-center gap-1.5 cursor-pointer"
+                        title={isAr ? 'اختيار تاريخ لتغيير جميع التسديدات المحددة' : 'Pick a date to update all selected payments'}
+                      >
+                        {isBulkUpdatingDate ? (
+                          <span className="w-3.5 h-3.5 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                        ) : (
+                          <Calendar className="w-3.5 h-3.5" />
+                        )}
+                        <span>{isAr ? 'تغيير التاريخ' : 'Change Date'}</span>
+                      </button>
                     )}
-                    <span>{isAr ? 'تغيير التاريخ' : 'Change Date'}</span>
-                    <input
-                      type="date"
-                      value=""
-                      disabled={isBulkUpdatingDate || isBulkDeleting}
-                      onChange={(e) => {
-                        if (e.target.value) {
-                          handleBulkDateChange(e.target.value);
-                        }
-                      }}
-                      className="absolute inset-0 opacity-0 w-full h-full cursor-pointer z-10"
-                      title={isAr ? 'اختيار تاريخ جديد للمحدد' : 'Pick new date for selected'}
-                    />
-                  </div>
+                  />
                 )}
 
                 {canDelete && (confirmBulkDelete ? (
                   <div className="flex items-center gap-1.5">
-                    <span className="text-[11px] font-extrabold text-rose-700 dark:text-rose-300">
+                    <span className="text-xs font-extrabold text-rose-800">
                       {isAr ? 'تأكيد حذف الكل بشكل نهائي؟' : 'Confirm bulk deletion?'}
                     </span>
                     <button
                       type="button"
                       onClick={() => setConfirmBulkDelete(false)}
                       disabled={isBulkDeleting}
-                      className="px-2.5 py-1.5 rounded-lg text-xs font-bold bg-white dark:bg-slate-800 text-slate-700 border border-slate-200 dark:border-slate-700"
+                      className="px-2.5 py-1.5 rounded-lg text-xs font-bold bg-white text-black border border-slate-300"
                     >
                       {isAr ? 'تراجع' : 'Cancel'}
                     </button>
@@ -634,12 +664,12 @@ export const PaymentsHistoryModal: React.FC<PaymentsHistoryModalProps> = ({
           )}
 
           {filtered.length > 0 ? (
-            <div className="overflow-x-auto overflow-y-auto border border-slate-300 rounded-2xl shadow-2xs max-h-[calc(88vh-250px)] bg-white">
-              <table className="w-full text-right text-xs min-w-[760px] border-collapse">
-                <thead className="sticky top-0 z-20 bg-slate-100 border-b border-slate-300 shadow-xs">
-                  <tr className="text-slate-900 font-black text-xs">
+            <div className="overflow-x-auto overflow-y-auto print:overflow-visible border border-slate-400 rounded-2xl shadow-2xs max-h-[calc(88vh-250px)] print:max-h-none bg-white">
+              <table className="w-full text-right text-sm min-w-[760px] border-collapse bg-white text-black">
+                <thead className="sticky top-0 z-20 bg-slate-100 border-b-2 border-slate-400 shadow-xs">
+                  <tr className="text-black font-black text-xs sm:text-sm">
                     {canSelectPayments && (
-                      <th className="py-3 px-3 text-center w-10 sticky top-0 bg-slate-100">
+                      <th className="py-3 px-3 text-center w-10 sticky top-0 bg-slate-100 print:hidden">
                         <input
                           type="checkbox"
                           checked={filtered.length > 0 && selectedPaymentIds.length === filtered.length}
@@ -654,27 +684,27 @@ export const PaymentsHistoryModal: React.FC<PaymentsHistoryModalProps> = ({
                         />
                       </th>
                     )}
-                    <th className="py-3 px-3.5 sticky top-0 bg-slate-100 whitespace-nowrap">
+                    <th className="py-3 px-3.5 sticky top-0 bg-slate-100 text-black whitespace-nowrap">
                       {isAr ? 'الزبون' : 'Customer'}
                     </th>
-                    <th className="py-3 px-3.5 sticky top-0 bg-slate-100 whitespace-nowrap">
+                    <th className="py-3 px-3.5 sticky top-0 bg-slate-100 text-black whitespace-nowrap">
                       {isAr ? 'المبلغ' : 'Amount'}
                     </th>
-                    <th className="py-3 px-3.5 sticky top-0 bg-slate-100 whitespace-nowrap">
+                    <th className="py-3 px-3.5 sticky top-0 bg-slate-100 text-black whitespace-nowrap">
                       {isAr ? 'التاريخ والوقت' : 'Date & Time'}
                     </th>
-                    <th className="py-3 px-3.5 sticky top-0 bg-slate-100 whitespace-nowrap">
+                    <th className="py-3 px-3.5 sticky top-0 bg-slate-100 text-black whitespace-nowrap">
                       {isAr ? 'المحصل' : 'Collector'}
                     </th>
-                    <th className="py-3 px-3.5 sticky top-0 bg-slate-100 whitespace-nowrap">
+                    <th className="py-3 px-3.5 sticky top-0 bg-slate-100 text-black whitespace-nowrap">
                       {isAr ? 'القائمة' : 'List'}
                     </th>
-                    <th className="py-3 px-3.5 text-center sticky top-0 bg-slate-100 whitespace-nowrap">
+                    <th className="py-3 px-3.5 text-center sticky top-0 bg-slate-100 text-black whitespace-nowrap print:hidden">
                       {isAr ? 'الإجراءات' : 'Actions'}
                     </th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-200 font-semibold text-slate-800 bg-white">
+                <tbody className="divide-y divide-slate-200 font-bold text-black bg-white text-xs sm:text-sm">
                   {filtered.map((p) => {
                     const isDeletingThis = deletingPaymentId === p.id;
                     const contract = resolveContractForPayment(p);
@@ -722,10 +752,10 @@ export const PaymentsHistoryModal: React.FC<PaymentsHistoryModalProps> = ({
                     return (
                       <tr
                         key={p.id}
-                        className="hover:bg-slate-50/90 dark:hover:bg-slate-850 transition-colors whitespace-nowrap"
+                        className="bg-white hover:bg-slate-50 transition-colors whitespace-nowrap"
                       >
                         {canSelectPayments && (
-                          <td className="py-2.5 px-3 text-center w-10">
+                          <td className="py-2.5 px-3 text-center w-10 print:hidden">
                             <input
                               type="checkbox"
                               checked={selectedPaymentIds.includes(p.id)}
@@ -736,53 +766,52 @@ export const PaymentsHistoryModal: React.FC<PaymentsHistoryModalProps> = ({
                                   setSelectedPaymentIds((prev) => prev.filter((id) => id !== p.id));
                                 }
                               }}
-                              className="w-4 h-4 rounded border-slate-300 text-amber-600 focus:ring-amber-500 cursor-pointer"
+                              className="w-4 h-4 rounded border-slate-400 text-amber-600 focus:ring-amber-500 cursor-pointer"
                             />
                           </td>
                         )}
 
                         {/* Customer */}
-                        <td className="py-2.5 px-3.5 font-bold text-slate-900 dark:text-slate-100 whitespace-nowrap">
+                        <td className="py-2.5 px-3.5 font-black text-black whitespace-nowrap">
                           <div className="flex items-center gap-1.5">
-
                             <span>{customerDisplayName}</span>
                           </div>
                         </td>
 
-                        {/* Amount (NO + sign) */}
-                        <td className="py-2.5 px-3.5 font-black text-sm text-emerald-600 dark:text-emerald-400 whitespace-nowrap dir-ltr text-right">
+                        {/* Amount */}
+                        <td className="py-2.5 px-3.5 font-black text-sm text-black whitespace-nowrap dir-ltr text-right">
                           {formatMoney(p.amountPaid)}
                         </td>
 
                         {/* Date & Time */}
-                        <td className="py-2.5 px-3.5 text-slate-500 dark:text-slate-400 text-xs font-mono whitespace-nowrap dir-ltr text-right">
+                        <td className="py-2.5 px-3.5 text-black text-xs sm:text-sm font-mono font-bold whitespace-nowrap dir-ltr text-right">
                           {formatPaymentDateTime(p, isAr)}
                         </td>
 
                         {/* Collector / Rep */}
-                        <td className="py-2.5 px-3.5 font-bold text-slate-700 dark:text-slate-300 text-xs whitespace-nowrap">
+                        <td className="py-2.5 px-3.5 font-bold text-black text-xs sm:text-sm whitespace-nowrap">
                           {p.repName ? (
-                            <span className="inline-flex items-center text-[11px] font-semibold text-slate-700 dark:text-slate-300 bg-slate-100 dark:bg-slate-700/70 px-2 py-0.5 rounded-md">
+                            <span className="inline-flex items-center text-xs font-bold text-black bg-slate-100 border border-slate-300 px-2 py-0.5 rounded-md">
                               {p.repName}
                             </span>
                           ) : (
-                            <span className="text-slate-400">-</span>
+                            <span className="text-black">—</span>
                           )}
                         </td>
 
                         {/* List Name */}
                         <td className="py-2.5 px-3.5 whitespace-nowrap">
                           {listName ? (
-                            <span className="inline-block bg-amber-100 dark:bg-amber-950/70 text-amber-800 dark:text-amber-200 text-[11px] font-bold px-2 py-0.5 rounded-md">
+                            <span className="inline-block bg-slate-100 border border-slate-300 text-black text-xs font-bold px-2 py-0.5 rounded-md">
                               {listName}
                             </span>
                           ) : (
-                            <span className="text-slate-400">-</span>
+                            <span className="text-black">—</span>
                           )}
                         </td>
 
                         {/* Actions: Print, Edit, Delete */}
-                        <td className="py-2.5 px-3.5 text-center whitespace-nowrap">
+                        <td className="py-2.5 px-3.5 text-center whitespace-nowrap print:hidden">
                           <div className="flex items-center justify-center gap-1.5">
                             {/* Print Receipt button - matches screenshot styling */}
                             {onPrintReceipt && contract && (
@@ -870,30 +899,30 @@ export const PaymentsHistoryModal: React.FC<PaymentsHistoryModalProps> = ({
         </div>
 
         {/* Pinned Bottom Totals Bar */}
-        <div className="px-4 py-2.5 border-t border-slate-200 dark:border-slate-700 bg-slate-50/95 dark:bg-slate-900/95 shrink-0 flex flex-wrap items-center justify-between gap-2 text-xs">
+        <div className="px-4 py-2.5 border-t border-slate-300 bg-slate-50 shrink-0 flex flex-wrap items-center justify-between gap-2 text-xs sm:text-sm print:hidden">
           <div className="flex items-center gap-2 flex-wrap">
-            <div className="flex items-center gap-1.5 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-1.5">
-              <span className="font-extrabold text-slate-500 dark:text-slate-400">
+            <div className="flex items-center gap-1.5 bg-white border border-slate-300 rounded-xl px-3 py-1.5">
+              <span className="font-black text-black">
                 {isAr ? 'عدد الوصلات:' : 'Receipts:'}
               </span>
-              <span className="font-black text-slate-900 dark:text-slate-100 tabular-nums">
+              <span className="font-black text-black tabular-nums">
                 {filtered.length.toLocaleString('en-US')}
               </span>
             </div>
-            <div className="flex items-center gap-1.5 bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800 rounded-xl px-3 py-1.5">
-              <span className="font-extrabold text-emerald-700 dark:text-emerald-400">
+            <div className="flex items-center gap-1.5 bg-white border border-slate-300 rounded-xl px-3 py-1.5">
+              <span className="font-black text-black">
                 {isAr ? 'إجمالي المقبوضات:' : 'Total Received:'}
               </span>
-              <span className="font-black text-emerald-700 dark:text-emerald-300 tabular-nums dir-ltr">
+              <span className="font-black text-black tabular-nums dir-ltr">
                 {formatMoney(totalSum)}
               </span>
             </div>
             {activeContract && (
-              <div className="flex items-center gap-1.5 bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800 rounded-xl px-3 py-1.5">
-                <span className="font-extrabold text-rose-700 dark:text-rose-400">
+              <div className="flex items-center gap-1.5 bg-white border border-slate-300 rounded-xl px-3 py-1.5">
+                <span className="font-black text-black">
                   {isAr ? 'المتبقي:' : 'Remaining:'}
                 </span>
-                <span className="font-black text-rose-700 dark:text-rose-300 tabular-nums dir-ltr">
+                <span className="font-black text-black tabular-nums dir-ltr">
                   {formatMoney(Math.max(0, expectedInstallmentTotal - totalSum))}
                 </span>
               </div>
@@ -903,7 +932,7 @@ export const PaymentsHistoryModal: React.FC<PaymentsHistoryModalProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="px-4 py-1.5 rounded-xl bg-slate-200 hover:bg-slate-300 dark:bg-slate-700 dark:hover:bg-slate-600 text-slate-800 dark:text-slate-100 font-black transition-colors cursor-pointer"
+            className="px-4 py-1.5 rounded-xl bg-slate-200 hover:bg-slate-300 text-black font-black transition-colors cursor-pointer"
           >
             {isAr ? 'إغلاق' : 'Close'}
           </button>
@@ -969,14 +998,16 @@ export const PaymentsHistoryModal: React.FC<PaymentsHistoryModalProps> = ({
 
                 {/* Date Input */}
                 <div>
-                  <label className="block text-xs font-black text-slate-700 dark:text-slate-200 mb-1">
+                  <label className="block text-xs font-black text-black mb-1">
                     {isAr ? 'تاريخ الدفعة' : 'Payment Date'}
                   </label>
-                  <input
-                    type="date"
+                  <RtlDateField
                     value={editDate}
-                    onChange={(e) => setEditDate(e.target.value)}
-                    className="w-full px-3.5 py-2 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 text-xs font-semibold focus:ring-2 focus:ring-amber-500 focus:outline-none"
+                    onChange={setEditDate}
+                    isAr={isAr}
+                    allowClear={false}
+                    className="py-2 px-3.5"
+                    title={isAr ? 'تاريخ الدفعة' : 'Payment Date'}
                   />
                 </div>
 

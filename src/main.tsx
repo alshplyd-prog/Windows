@@ -57,6 +57,22 @@ if (typeof window !== 'undefined') {
   });
 }
 
+// Non-Blink (e.g. Firefox) fallback to open native date picker when clicking anywhere on the field
+if (typeof document !== 'undefined' && typeof navigator !== 'undefined' && /Firefox/i.test(navigator.userAgent)) {
+  const DATE_INPUT_TYPES = new Set(['date', 'datetime-local', 'time', 'month']);
+  document.addEventListener('click', (event) => {
+    const target = event.target;
+    if (!(target instanceof HTMLInputElement) || !DATE_INPUT_TYPES.has(target.type) || target.disabled || target.readOnly) {
+      return;
+    }
+    try {
+      (target as HTMLInputElement & { showPicker?: () => void }).showPicker?.();
+    } catch {
+      // Ignore if restricted
+    }
+  });
+}
+
 interface ErrorBoundaryProps {
   children: ReactNode;
 }

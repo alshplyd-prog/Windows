@@ -782,7 +782,7 @@ export const HeaderAndStats: React.FC<HeaderAndStatsProps> = ({
   };
 
   return (
-    <header className="bg-slate-900 text-slate-100 border-b border-slate-800 sticky top-0 z-40 shadow-md dir-rtl">
+    <header className="print:hidden bg-slate-900 text-slate-100 border-b border-slate-800 sticky top-0 z-40 shadow-md dir-rtl">
       <div className="w-full max-w-full px-2 sm:px-3 lg:px-4 min-h-14 py-1.5 flex items-center justify-between gap-1.5 flex-wrap xl:flex-nowrap">
         {/* Right side: Mobile Home button + Unified List Selector + Search + Status Pills + Sort Nearest */}
         <div className="flex items-center gap-1.5 min-w-0 flex-wrap lg:flex-nowrap flex-1">

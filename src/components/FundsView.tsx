@@ -20,11 +20,14 @@ import {
   ArrowUp,
   ArrowDown,
   RefreshCw,
-  Printer
+  Printer,
+  Calendar
 } from 'lucide-react';
 import { CashFund, CustomerList, FundTransaction, InstallmentContract, Language, SalesRepresentative } from '../types';
+import { RtlDateField } from './RtlDateField';
 import { ActionMenu } from './ActionMenu';
 import { hasDuplicateName, deduplicateEntitiesByName, normalizeEntityName } from '../lib/nameHelpers';
+import { triggerA4PagePrint } from '../lib/bluetoothPrinter';
 
 interface FundsViewProps {
   funds: CashFund[];
@@ -456,29 +459,48 @@ export const FundsView: React.FC<FundsViewProps> = ({
   });
 
   return (
-    <div className="space-y-4 dir-rtl pb-20">
-      {/* Streamlined Action Strip matched to sidebar slate-900 */}
-      <div className="bg-slate-900 text-slate-100 rounded-2xl p-3 border border-slate-800 shadow-md space-y-2.5">
+    <div className="space-y-4 dir-rtl pb-20 print:pb-0 bg-white text-black">
+      {/* Printable A4 Header */}
+      <div className="hidden print:block border-b-2 border-black pb-3 mb-3 text-black">
+        <div className="flex items-center justify-between">
+          <div>
+            <h2 className="text-lg font-black text-black">
+              {activeSubTab === 'funds'
+                ? (isAr ? 'تقرير الصناديق المالية' : 'Cash Funds Report')
+                : activeSubTab === 'lists'
+                ? (isAr ? 'تقرير قوائم الزبائن' : 'Customer Lists Report')
+                : (isAr ? 'سجل حركات الصناديق' : 'Funds Transactions Log')}
+            </h2>
+            <p className="text-xs font-bold text-black">
+              {isAr ? `إجمالي الرصيد: ${totalFundsBalance.toLocaleString('en-US')} د.ع` : `Total Balance: ${totalFundsBalance.toLocaleString('en-US')} IQD`}
+            </p>
+          </div>
+          <div className="text-xs font-bold text-black dir-ltr">
+            {new Date().toLocaleDateString('en-GB')}
+          </div>
+        </div>
+      </div>
+
+      {/* White Action Strip */}
+      <div className="bg-white text-black rounded-2xl p-3 border border-slate-300 shadow-xs space-y-2.5 print:hidden">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          {/* Quick Balance Badge */}
           <div className="flex items-center gap-2">
-            <span className="text-xs font-bold text-slate-300">
+            <span className="text-xs sm:text-sm font-black text-black">
               {isAr ? 'إجمالي الرصيد:' : 'Total Balance:'}
             </span>
-            <span className="px-2.5 py-1 rounded-xl bg-slate-800 text-teal-300 text-xs font-black dir-ltr border border-slate-700">
+            <span className="px-3 py-1 rounded-xl bg-teal-50 text-black text-xs sm:text-sm font-black dir-ltr border border-teal-300">
               {totalFundsBalance.toLocaleString('en-US')} د.ع
             </span>
           </div>
 
-          {/* Action Buttons */}
           <div className="flex items-center gap-2 flex-wrap">
             <button
               type="button"
-              onClick={() => window.print()}
-              className="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-900 border border-slate-300 font-black text-xs flex items-center gap-1.5 shadow-xs transition-all cursor-pointer"
+              onClick={() => triggerA4PagePrint()}
+              className="px-3 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-black text-xs flex items-center gap-1.5 shadow-xs transition-all cursor-pointer"
             >
               <Printer className="w-3.5 h-3.5" />
-              <span>{isAr ? 'طباعة' : 'Print'}</span>
+              <span>{isAr ? 'طباعة A4' : 'Print A4'}</span>
             </button>
             {canEdit && (
               <button
@@ -503,7 +525,7 @@ export const FundsView: React.FC<FundsViewProps> = ({
             <button
               type="button"
               onClick={() => handleOpenDWModal(undefined, 'deposit')}
-              className="px-3 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-black text-xs flex items-center gap-1.5 shadow-xs transition-all cursor-pointer"
+              className="px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-black text-xs flex items-center gap-1.5 shadow-xs transition-all cursor-pointer"
             >
               <ArrowDownLeft className="w-3.5 h-3.5" />
               <span>{isAr ? 'إيداع/سحب' : 'Deposit/Withdraw'}</span>
@@ -532,13 +554,13 @@ export const FundsView: React.FC<FundsViewProps> = ({
         </div>
 
         {/* Navigation Sub-Tabs */}
-        <div className="flex items-center gap-1.5 pt-2 border-t border-slate-800 text-xs font-bold overflow-x-auto">
+        <div className="flex items-center gap-1.5 pt-2 border-t border-slate-200 text-xs sm:text-sm font-bold overflow-x-auto">
           <button
             onClick={() => setActiveSubTab('funds')}
             className={`px-3 py-1.5 rounded-xl transition-all flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
               activeSubTab === 'funds'
                 ? 'bg-teal-600 text-white font-black shadow-xs'
-                : 'bg-slate-800 text-slate-300 border border-slate-700 hover:bg-slate-700 hover:text-white'
+                : 'bg-slate-100 text-black border border-slate-300 hover:bg-slate-200'
             }`}
           >
             <Wallet className="w-3.5 h-3.5" />
@@ -550,7 +572,7 @@ export const FundsView: React.FC<FundsViewProps> = ({
             className={`px-3 py-1.5 rounded-xl transition-all flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
               activeSubTab === 'lists'
                 ? 'bg-teal-600 text-white font-black shadow-xs'
-                : 'bg-slate-800 text-slate-300 border border-slate-700 hover:bg-slate-700 hover:text-white'
+                : 'bg-slate-100 text-black border border-slate-300 hover:bg-slate-200'
             }`}
           >
             <FolderKanban className="w-3.5 h-3.5" />
@@ -562,7 +584,7 @@ export const FundsView: React.FC<FundsViewProps> = ({
             className={`px-3 py-1.5 rounded-xl transition-all flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
               activeSubTab === 'history'
                 ? 'bg-teal-600 text-white font-black shadow-xs'
-                : 'bg-slate-800 text-slate-300 border border-slate-700 hover:bg-slate-700 hover:text-white'
+                : 'bg-slate-100 text-black border border-slate-300 hover:bg-slate-200'
             }`}
           >
             <History className="w-3.5 h-3.5" />
@@ -585,34 +607,34 @@ export const FundsView: React.FC<FundsViewProps> = ({
             return (
               <div
                 key={fund.id}
-                className="bg-white rounded-2xl p-4 border border-slate-200 shadow-xs hover:border-teal-500/60 transition-all flex flex-col justify-between space-y-3"
+                className="bg-white text-black rounded-2xl p-4 border border-slate-300 shadow-xs hover:border-teal-500 transition-all flex flex-col justify-between space-y-3 print:break-inside-avoid"
               >
                 <div>
                   <div className="flex items-start justify-between gap-2 mb-2">
                     <div className="flex items-start gap-2.5 min-w-0 flex-1">
-                      <div className="p-2 rounded-xl bg-blue-50 dark:bg-blue-900/40 text-blue-600 dark:text-blue-300 shrink-0 mt-0.5">
+                      <div className="p-2 rounded-xl bg-blue-50 border border-blue-200 text-blue-700 shrink-0 mt-0.5">
                         <Wallet className="w-4 h-4" />
                       </div>
                       <div className="min-w-0 flex-1">
-                        <h3 className="text-sm sm:text-[15px] font-black text-slate-900 dark:text-slate-100 break-words leading-snug">
+                        <h3 className="text-sm sm:text-base font-black text-black break-words leading-snug">
                           {fund.name}
                         </h3>
                         {fund.description && (
-                          <p className="text-xs text-slate-400 font-medium break-words mt-0.5">
+                          <p className="text-xs sm:text-sm text-black font-bold break-words mt-0.5">
                             {fund.description}
                           </p>
                         )}
                       </div>
                     </div>
 
-                    <div className="flex items-center gap-1 shrink-0">
+                    <div className="flex items-center gap-1 shrink-0 print:hidden">
                       {canEdit && onReorderFunds && funds.length > 1 && (
-                        <div className="flex items-center bg-slate-100 dark:bg-slate-700/60 rounded-lg p-0.5">
+                        <div className="flex items-center bg-slate-100 rounded-lg p-0.5 border border-slate-200">
                           <button
                             type="button"
                             disabled={fundIdx === 0}
                             onClick={() => handleMoveFund(fundIdx, 'up')}
-                            className="p-1 rounded hover:bg-slate-200 dark:hover:bg-slate-600 text-slate-600 dark:text-slate-300 disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer transition-colors"
+                            className="p-1 rounded hover:bg-slate-200 text-black disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer transition-colors"
                             title={isAr ? 'تحريك للأعلى' : 'Move Up'}
                           >
                             <ArrowUp className="w-3.5 h-3.5" />
@@ -621,7 +643,7 @@ export const FundsView: React.FC<FundsViewProps> = ({
                             type="button"
                             disabled={fundIdx === funds.length - 1}
                             onClick={() => handleMoveFund(fundIdx, 'down')}
-                            className="p-1 rounded hover:bg-slate-200 dark:hover:bg-slate-600 text-slate-600 dark:text-slate-300 disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer transition-colors"
+                            className="p-1 rounded hover:bg-slate-200 text-black disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer transition-colors"
                             title={isAr ? 'تحريك للأسفل' : 'Move Down'}
                           >
                             <ArrowDown className="w-3.5 h-3.5" />
@@ -632,7 +654,7 @@ export const FundsView: React.FC<FundsViewProps> = ({
                         <button
                           type="button"
                           onClick={() => handleOpenFundModal(fund)}
-                          className="p-1.5 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-600 dark:bg-blue-950 dark:text-blue-300 transition-colors cursor-pointer"
+                          className="p-1.5 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 transition-colors cursor-pointer"
                           title={isAr ? 'تعديل الصندوق' : 'Edit Fund'}
                         >
                           <Edit2 className="w-3.5 h-3.5" />
@@ -642,11 +664,11 @@ export const FundsView: React.FC<FundsViewProps> = ({
                         <button
                           type="button"
                           onClick={() => {
-                            if (confirm(isAr ? 'هل أنت تأكد من حذف هذا الصندوق؟' : 'Delete fund?')) {
+                            if (confirm(isAr ? 'هل أنت متأكد من حذف هذا الصندوق؟' : 'Delete fund?')) {
                               onDeleteFund(fund.id);
                             }
                           }}
-                          className="p-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-600 dark:bg-rose-950 dark:text-rose-300 transition-colors cursor-pointer"
+                          className="p-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 transition-colors cursor-pointer"
                           title={isAr ? 'حذف الصندوق' : 'Delete Fund'}
                         >
                           <Trash2 className="w-3.5 h-3.5" />
@@ -656,12 +678,12 @@ export const FundsView: React.FC<FundsViewProps> = ({
                   </div>
 
                   {/* Fund Balance */}
-                  <div className="my-2 bg-slate-50 dark:bg-slate-900/50 p-2.5 rounded-xl border border-slate-100 dark:border-slate-800">
-                    <span className="text-[10px] font-bold text-slate-400 block mb-0.5">
+                  <div className="my-2 bg-slate-50 p-2.5 rounded-xl border border-slate-300">
+                    <span className="text-[11px] font-black text-black block mb-0.5">
                       {isAr ? 'الرصيد الحالي:' : 'Balance:'}
                     </span>
-                    <span className="text-base font-black text-slate-900 dark:text-slate-100 dir-ltr text-right block">
-                      {fund.balance.toLocaleString('en-US')} <span className="text-xs font-bold text-blue-600 dark:text-blue-400">د.ع</span>
+                    <span className="text-base sm:text-lg font-black text-black dir-ltr text-right block">
+                      {fund.balance.toLocaleString('en-US')} <span className="text-xs font-black text-blue-700">د.ع</span>
                     </span>
                   </div>
 
@@ -671,7 +693,7 @@ export const FundsView: React.FC<FundsViewProps> = ({
                       {linkedLists.map((l) => (
                         <span
                           key={l.id}
-                          className="bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-200 text-[10px] font-bold px-2 py-0.5 rounded-md break-words"
+                          className="bg-amber-50 border border-amber-300 text-black text-[11px] font-black px-2 py-0.5 rounded-md break-words"
                         >
                           {l.name}
                         </span>
@@ -681,10 +703,10 @@ export const FundsView: React.FC<FundsViewProps> = ({
                 </div>
 
                 {/* Quick Action Buttons */}
-                <div className="pt-2 border-t border-slate-100 dark:border-slate-700/80 grid grid-cols-4 gap-1 text-[10px] font-bold">
+                <div className="pt-2 border-t border-slate-200 grid grid-cols-4 gap-1 text-[11px] font-black print:hidden">
                   <button
                     onClick={() => handleOpenDWModal(fund.id, 'deposit')}
-                    className="py-1 rounded-lg bg-emerald-50 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300 hover:bg-emerald-100 transition-colors flex items-center justify-center gap-0.5"
+                    className="py-1.5 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 hover:bg-emerald-100 transition-colors flex items-center justify-center gap-0.5 cursor-pointer"
                     title={isAr ? 'إيداع' : 'Deposit'}
                   >
                     <ArrowDownLeft className="w-3 h-3" />
@@ -693,7 +715,7 @@ export const FundsView: React.FC<FundsViewProps> = ({
 
                   <button
                     onClick={() => handleOpenTransferModal(fund.id)}
-                    className="py-1 rounded-lg bg-blue-50 text-blue-700 dark:bg-blue-950/50 dark:text-blue-300 hover:bg-blue-100 transition-colors flex items-center justify-center gap-0.5"
+                    className="py-1.5 rounded-lg bg-blue-50 border border-blue-200 text-blue-800 hover:bg-blue-100 transition-colors flex items-center justify-center gap-0.5 cursor-pointer"
                     title={isAr ? 'تحويل بين الصناديق' : 'Transfer'}
                   >
                     <ArrowRightLeft className="w-3 h-3" />
@@ -702,7 +724,7 @@ export const FundsView: React.FC<FundsViewProps> = ({
 
                   <button
                     onClick={() => handleOpenDWModal(fund.id, 'withdraw')}
-                    className="py-1 rounded-lg bg-rose-50 text-rose-700 dark:bg-rose-950/50 dark:text-rose-300 hover:bg-rose-100 transition-colors flex items-center justify-center gap-0.5"
+                    className="py-1.5 rounded-lg bg-rose-50 border border-rose-200 text-rose-800 hover:bg-rose-100 transition-colors flex items-center justify-center gap-0.5 cursor-pointer"
                     title={isAr ? 'سحب' : 'Withdraw'}
                   >
                     <ArrowUpRight className="w-3 h-3" />
@@ -714,7 +736,7 @@ export const FundsView: React.FC<FundsViewProps> = ({
                       setSelectedFundIdFilter(fund.id);
                       setActiveSubTab('history');
                     }}
-                    className="py-1 rounded-lg bg-slate-100 text-slate-700 dark:bg-slate-700 dark:text-slate-200 hover:bg-slate-200 transition-colors flex items-center justify-center gap-0.5"
+                    className="py-1.5 rounded-lg bg-slate-100 border border-slate-300 text-black hover:bg-slate-200 transition-colors flex items-center justify-center gap-0.5 cursor-pointer"
                     title={isAr ? 'عرض حركات الصندوق' : 'Fund Log'}
                   >
                     <History className="w-3 h-3" />
@@ -739,15 +761,15 @@ export const FundsView: React.FC<FundsViewProps> = ({
           <div className="space-y-4">
             <div className="flex items-center justify-between flex-wrap gap-3">
               <div>
-                <h2 className="text-lg font-black text-slate-900 dark:text-slate-100">
+                <h2 className="text-lg font-black text-black">
                   {isAr ? 'قوائم وسجلات الزبائن' : 'Customer Lists'}
                 </h2>
-                <p className="text-xs text-slate-500 dark:text-slate-400">
+                <p className="text-xs sm:text-sm text-black font-bold">
                   {isAr ? 'تقسيم الزبائن إلى قوائم ومجموعات وربط كل قائمة بصندوق خاص' : 'Group customers into lists and link each list to a specific cash fund'}
                 </p>
               </div>
               {(canEdit || canDelete) && (
-                <div className="flex items-center gap-2 flex-wrap">
+                <div className="flex items-center gap-2 flex-wrap print:hidden">
                   {canDelete && emptyOrCompletedLists.length > 0 && (
                     <button
                       onClick={() => {
@@ -760,7 +782,7 @@ export const FundsView: React.FC<FundsViewProps> = ({
                           });
                         }
                       }}
-                      className="px-4 py-2.5 rounded-2xl bg-rose-50 hover:bg-rose-100 dark:bg-rose-950/60 dark:hover:bg-rose-900/60 text-rose-600 dark:text-rose-300 font-extrabold text-xs shadow-xs transition-all flex items-center gap-1.5 cursor-pointer"
+                      className="px-4 py-2.5 rounded-2xl bg-rose-50 hover:bg-rose-100 border border-rose-300 text-rose-800 font-black text-xs shadow-xs transition-all flex items-center gap-1.5 cursor-pointer"
                       title={isAr ? 'حذف القوائم التي لا تحتوي على زبون باقي أكبر من 0' : 'Delete lists with no remaining balance > 0'}
                     >
                       <Trash2 className="w-4 h-4" />
@@ -770,7 +792,7 @@ export const FundsView: React.FC<FundsViewProps> = ({
                   {canEdit && (
                     <button
                       onClick={() => handleOpenListModal()}
-                      className="px-4 py-2.5 rounded-2xl bg-amber-500 hover:bg-amber-600 text-white font-extrabold text-xs shadow-md transition-all flex items-center gap-1.5 cursor-pointer"
+                      className="px-4 py-2.5 rounded-2xl bg-amber-500 hover:bg-amber-600 text-white font-black text-xs shadow-md transition-all flex items-center gap-1.5 cursor-pointer"
                     >
                       <Plus className="w-4 h-4" />
                       <span>{isAr ? 'إضافة قائمة جديدة' : 'Add New List'}</span>
@@ -795,40 +817,40 @@ export const FundsView: React.FC<FundsViewProps> = ({
                 return (
                   <div
                     key={list.id}
-                    className="bg-white rounded-3xl p-5 border border-slate-200 shadow-xs hover:border-teal-500/50 transition-all flex flex-col justify-between"
+                    className="bg-white text-black rounded-3xl p-5 border border-slate-300 shadow-xs hover:border-teal-500 transition-all flex flex-col justify-between print:break-inside-avoid"
                   >
                     <div>
                       <div className="flex items-start justify-between mb-3">
                         <div className="flex items-center gap-3">
-                          <div className={`p-3 rounded-2xl ${hasActive ? 'bg-amber-50 dark:bg-amber-900/40 text-amber-600 dark:text-amber-300' : 'bg-emerald-50 dark:bg-emerald-900/40 text-emerald-600 dark:text-emerald-300'}`}>
+                          <div className={`p-3 rounded-2xl ${hasActive ? 'bg-amber-50 border border-amber-200 text-amber-700' : 'bg-emerald-50 border border-emerald-200 text-emerald-700'}`}>
                             <FolderKanban className="w-6 h-6" />
                           </div>
                           <div>
                             <div className="flex items-center gap-2">
-                              <h3 className="text-base font-extrabold text-slate-900 dark:text-slate-100">
+                              <h3 className="text-base font-black text-black">
                                 {list.name}
                               </h3>
                               {!hasActive && (
-                                <span className="px-2 py-0.5 rounded-full bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300 text-[10px] font-black">
+                                <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-900 border border-emerald-200 text-[10px] font-black">
                                   {isAr ? 'مكتملة / فارغة' : 'Completed'}
                                 </span>
                               )}
                             </div>
-                            <p className="text-xs text-slate-500 dark:text-slate-400 font-medium">
+                            <p className="text-xs sm:text-sm text-black font-bold">
                               {list.description || (isAr ? `عدد الزبائن: ${listContracts.length}` : `${listContracts.length} clients`)}
                             </p>
                           </div>
                         </div>
 
                       {(canEdit || canDelete) && (
-                        <div className="flex items-center gap-1">
+                        <div className="flex items-center gap-1 print:hidden">
                           {canEdit && onReorderLists && customerLists.length > 1 && (
-                            <div className="flex items-center bg-slate-100 dark:bg-slate-700/60 rounded-lg p-0.5">
+                            <div className="flex items-center bg-slate-100 border border-slate-200 rounded-lg p-0.5">
                               <button
                                 type="button"
                                 disabled={listIdx === 0}
                                 onClick={() => handleMoveList(listIdx, 'up')}
-                                className="p-1 rounded hover:bg-slate-200 dark:hover:bg-slate-600 text-slate-600 dark:text-slate-300 disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer transition-colors"
+                                className="p-1 rounded hover:bg-slate-200 text-black disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer transition-colors"
                                 title={isAr ? 'تحريك للأعلى' : 'Move Up'}
                               >
                                 <ArrowUp className="w-3.5 h-3.5" />
@@ -837,7 +859,7 @@ export const FundsView: React.FC<FundsViewProps> = ({
                                 type="button"
                                 disabled={listIdx === customerLists.length - 1}
                                 onClick={() => handleMoveList(listIdx, 'down')}
-                                className="p-1 rounded hover:bg-slate-200 dark:hover:bg-slate-600 text-slate-600 dark:text-slate-300 disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer transition-colors"
+                                className="p-1 rounded hover:bg-slate-200 text-black disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer transition-colors"
                                 title={isAr ? 'تحريك للأسفل' : 'Move Down'}
                               >
                                 <ArrowDown className="w-3.5 h-3.5" />
@@ -848,7 +870,7 @@ export const FundsView: React.FC<FundsViewProps> = ({
                             <button
                               type="button"
                               onClick={() => handleOpenListModal(list)}
-                              className="p-2 rounded-xl bg-blue-50 hover:bg-blue-100 text-blue-600 dark:bg-blue-950 dark:text-blue-300 transition-colors cursor-pointer"
+                              className="p-2 rounded-xl bg-blue-50 hover:bg-blue-100 border border-blue-200 text-blue-700 transition-colors cursor-pointer"
                               title={isAr ? 'تعديل القائمة' : 'Edit List'}
                             >
                               <Edit2 className="w-4 h-4" />
@@ -871,7 +893,7 @@ export const FundsView: React.FC<FundsViewProps> = ({
                                   onDeleteList(list.id, list.fundId);
                                 }
                               }}
-                              className="p-2 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-600 dark:bg-rose-950 dark:text-rose-300 transition-colors cursor-pointer"
+                              className="p-2 rounded-xl bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 transition-colors cursor-pointer"
                               title={isAr ? 'حذف القائمة' : 'Delete List'}
                             >
                               <Trash2 className="w-4 h-4" />
@@ -881,30 +903,30 @@ export const FundsView: React.FC<FundsViewProps> = ({
                       )}
                     </div>
 
-                    <div className="bg-slate-50 dark:bg-slate-900/50 p-3.5 rounded-2xl border border-slate-100 dark:border-slate-800 space-y-2">
+                    <div className="bg-slate-50 p-3.5 rounded-2xl border border-slate-300 space-y-2">
                       <div>
-                        <span className="text-[11px] font-bold text-slate-500 dark:text-slate-400 block">
+                        <span className="text-xs font-black text-black block">
                           {isAr ? 'الصندوق المالي المربوط:' : 'Linked Cash Fund:'}
                         </span>
-                        <div className="flex items-center gap-2 font-black text-slate-900 dark:text-slate-100 text-sm mt-0.5">
-                          <Wallet className="w-4 h-4 text-blue-500" />
+                        <div className="flex items-center gap-2 font-black text-black text-sm mt-0.5">
+                          <Wallet className="w-4 h-4 text-blue-600" />
                           <span>{linkedFund ? linkedFund.name : (isAr ? 'غير مخصص' : 'Unassigned')}</span>
                           {linkedFund && (
-                            <span className="text-xs font-extrabold text-emerald-600 dark:text-emerald-400 mr-auto">
+                            <span className="text-xs sm:text-sm font-black text-emerald-700 mr-auto">
                               ({linkedFund.balance.toLocaleString('en-US')} د.ع)
                             </span>
                           )}
                         </div>
                       </div>
 
-                      <div className="pt-1.5 border-t border-slate-200/60 dark:border-slate-800 flex items-center justify-between text-xs">
-                        <span className="text-slate-500 dark:text-slate-400 font-bold">
+                      <div className="pt-1.5 border-t border-slate-300 flex items-center justify-between text-xs">
+                        <span className="text-black font-black">
                           {isAr ? 'تصميم الوصل:' : 'Receipt Template:'}
                         </span>
-                        <span className={`px-2 py-0.5 rounded-md font-black text-[11px] flex items-center gap-1 ${
+                        <span className={`px-2 py-0.5 rounded-md font-black text-[11px] flex items-center gap-1 border ${
                           ((list as any).receiptTemplate === 'template_2' || (list as any).receipt_template === 'template_2')
-                            ? 'bg-blue-100 dark:bg-blue-900/40 text-blue-700 dark:text-blue-300'
-                            : 'bg-amber-100 dark:bg-amber-900/40 text-amber-700 dark:text-amber-300'
+                            ? 'bg-blue-50 border-blue-200 text-blue-800'
+                            : 'bg-amber-50 border-amber-200 text-amber-900'
                         }`}>
                           <Receipt className="w-3 h-3" />
                           {((list as any).receiptTemplate === 'template_2' || (list as any).receipt_template === 'template_2')
@@ -924,9 +946,9 @@ export const FundsView: React.FC<FundsViewProps> = ({
 
       {/* Sub-Tab 3: Transaction History Log */}
       {activeSubTab === 'history' && (
-        <div className="bg-white rounded-2xl p-4 border border-slate-200 shadow-xs space-y-3">
+        <div className="bg-white rounded-2xl p-4 border border-slate-300 shadow-xs space-y-3 print:border-0 print:p-0 print:shadow-none">
           {/* Controls Bar: Fund selector and Category Filters */}
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3 rounded-2xl bg-slate-900 text-slate-100 border border-slate-800">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3 rounded-2xl bg-slate-50 text-black border border-slate-300 print:hidden">
             {/* Filter category buttons */}
             <div className="flex flex-wrap items-center gap-1.5 overflow-x-auto text-xs font-bold no-scrollbar py-0.5">
               <button
@@ -934,14 +956,14 @@ export const FundsView: React.FC<FundsViewProps> = ({
                 className={`px-3 py-1.5 rounded-xl transition-all whitespace-nowrap flex items-center gap-1.5 cursor-pointer ${
                   isAllSelected
                     ? 'bg-teal-600 text-white font-black shadow-xs'
-                    : 'bg-slate-800 text-slate-200 border border-slate-700 hover:bg-slate-700'
+                    : 'bg-white text-black border border-slate-300 hover:bg-slate-100'
                 }`}
               >
                 <input 
                   type="checkbox" 
                   checked={isAllSelected}
                   onChange={() => {}}
-                  className="rounded border-slate-500 text-teal-500 focus:ring-teal-500 w-3 h-3 cursor-pointer pointer-events-none" 
+                  className="rounded border-slate-400 text-teal-600 focus:ring-teal-500 w-3 h-3 cursor-pointer pointer-events-none" 
                 />
                 <span>{isAr ? 'تحديد الكل' : 'Select All'}</span>
               </button>
@@ -951,14 +973,14 @@ export const FundsView: React.FC<FundsViewProps> = ({
                 className={`px-3 py-1.5 rounded-xl transition-all flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
                   selectedCategories.includes('deposit')
                     ? 'bg-emerald-600 text-white font-black shadow-xs'
-                    : 'bg-slate-800 text-emerald-300 border border-slate-700 hover:bg-slate-700'
+                    : 'bg-white text-emerald-800 border border-slate-300 hover:bg-emerald-50'
                 }`}
               >
                 <input 
                   type="checkbox" 
                   checked={selectedCategories.includes('deposit')}
                   onChange={() => {}}
-                  className="rounded border-emerald-400 text-emerald-500 focus:ring-emerald-500 w-3 h-3 cursor-pointer pointer-events-none" 
+                  className="rounded border-emerald-500 text-emerald-600 focus:ring-emerald-500 w-3 h-3 cursor-pointer pointer-events-none" 
                 />
                 <span>{isAr ? 'إيداع' : 'Deposit'}</span>
               </button>
@@ -968,14 +990,14 @@ export const FundsView: React.FC<FundsViewProps> = ({
                 className={`px-3 py-1.5 rounded-xl transition-all flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
                   selectedCategories.includes('withdraw')
                     ? 'bg-rose-600 text-white font-black shadow-xs'
-                    : 'bg-slate-800 text-rose-300 border border-slate-700 hover:bg-slate-700'
+                    : 'bg-white text-rose-800 border border-slate-300 hover:bg-rose-50'
                 }`}
               >
                 <input 
                   type="checkbox" 
                   checked={selectedCategories.includes('withdraw')}
                   onChange={() => {}}
-                  className="rounded border-rose-400 text-rose-500 focus:ring-rose-500 w-3 h-3 cursor-pointer pointer-events-none" 
+                  className="rounded border-rose-500 text-rose-600 focus:ring-rose-500 w-3 h-3 cursor-pointer pointer-events-none" 
                 />
                 <span>{isAr ? 'سحب' : 'Withdraw'}</span>
               </button>
@@ -985,14 +1007,14 @@ export const FundsView: React.FC<FundsViewProps> = ({
                 className={`px-3 py-1.5 rounded-xl transition-all flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
                   selectedCategories.includes('transfer')
                     ? 'bg-blue-600 text-white font-black shadow-xs'
-                    : 'bg-slate-800 text-blue-300 border border-slate-700 hover:bg-slate-700'
+                    : 'bg-white text-blue-800 border border-slate-300 hover:bg-blue-50'
                 }`}
               >
                 <input 
                   type="checkbox" 
                   checked={selectedCategories.includes('transfer')}
                   onChange={() => {}}
-                  className="rounded border-blue-400 text-blue-500 focus:ring-blue-500 w-3 h-3 cursor-pointer pointer-events-none" 
+                  className="rounded border-blue-500 text-blue-600 focus:ring-blue-500 w-3 h-3 cursor-pointer pointer-events-none" 
                 />
                 <span>{isAr ? 'تحويل' : 'Transfer'}</span>
               </button>
@@ -1004,7 +1026,7 @@ export const FundsView: React.FC<FundsViewProps> = ({
                 <button
                   type="button"
                   onClick={handleDeleteSelectedTransactions}
-                  className="px-3 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-extrabold text-xs flex items-center gap-1.5 shadow-sm transition-all animate-in fade-in slide-in-from-top-1 cursor-pointer animate-pulse"
+                  className="px-3 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-black text-xs flex items-center gap-1.5 shadow-sm transition-all animate-in fade-in slide-in-from-top-1 cursor-pointer animate-pulse"
                 >
                   <Trash2 className="w-3.5 h-3.5" />
                   <span>{isAr ? `حذف المحدد (${selectedTxIds.length})` : `Delete Selected (${selectedTxIds.length})`}</span>
@@ -1014,7 +1036,7 @@ export const FundsView: React.FC<FundsViewProps> = ({
               <select
                 value={selectedFundIdFilter}
                 onChange={(e) => setSelectedFundIdFilter(e.target.value)}
-                className="px-3 py-1.5 rounded-xl border border-slate-700 bg-slate-800 text-xs font-bold text-slate-100 focus:outline-none focus:border-teal-400"
+                className="px-3 py-1.5 rounded-xl border border-slate-300 bg-white text-xs sm:text-sm font-black text-black focus:outline-none focus:border-teal-600"
               >
                 <option value="all">{isAr ? 'جميع الصناديق' : 'All Funds'}</option>
                 {funds.map((f) => (
@@ -1025,7 +1047,7 @@ export const FundsView: React.FC<FundsViewProps> = ({
               </select>
 
               <div className="relative w-full sm:w-44">
-                <Search className="w-3.5 h-3.5 text-slate-400 absolute right-2.5 top-1/2 -translate-y-1/2" />
+                <Search className="w-3.5 h-3.5 text-slate-600 absolute right-2.5 top-1/2 -translate-y-1/2" />
                 <input
                   type="text"
                   value={effectiveSearch}
@@ -1037,35 +1059,31 @@ export const FundsView: React.FC<FundsViewProps> = ({
                     }
                   }}
                   placeholder={isAr ? 'بحث بالبيان أو المندوب...' : 'Search...'}
-                  className="w-full pr-8 pl-2.5 py-1.5 rounded-xl border border-slate-700 bg-slate-800 text-slate-100 placeholder:text-slate-400 text-xs focus:outline-none focus:border-teal-400"
+                  className="w-full pr-8 pl-2.5 py-1.5 rounded-xl border border-slate-300 bg-white text-black placeholder:text-slate-500 font-bold text-xs sm:text-sm focus:outline-none focus:border-teal-600"
                 />
               </div>
 
               {/* Visible Date pickers */}
               <div className="flex items-center gap-1.5 flex-wrap">
-                <div className="flex items-center gap-1 bg-slate-800 px-2 py-1 rounded-xl border border-slate-700 min-w-0">
-                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 shrink-0" />
-                  <span className="text-[10px] text-slate-300 font-bold shrink-0">{isAr ? 'من:' : 'From:'}</span>
-                  <input
-                    type="date"
-                    value={startDate}
-                    onChange={(e) => setStartDate(e.target.value)}
-                    className="bg-transparent text-slate-100 font-mono text-xs focus:outline-none cursor-pointer w-full text-left"
-                    title={isAr ? 'من تاريخ' : 'From Date'}
-                  />
-                </div>
+                <RtlDateField
+                  value={startDate}
+                  onChange={setStartDate}
+                  label={isAr ? 'من:' : 'From:'}
+                  iconClassName="text-emerald-700"
+                  isAr={isAr}
+                  className="min-w-[140px]"
+                  title={isAr ? 'من تاريخ' : 'From Date'}
+                />
 
-                <div className="flex items-center gap-1 bg-slate-800 px-2 py-1 rounded-xl border border-slate-700 min-w-0">
-                  <span className="w-1.5 h-1.5 rounded-full bg-teal-400 shrink-0" />
-                  <span className="text-[10px] text-slate-300 font-bold shrink-0">{isAr ? 'إلى:' : 'To:'}</span>
-                  <input
-                    type="date"
-                    value={endDate}
-                    onChange={(e) => setEndDate(e.target.value)}
-                    className="bg-transparent text-slate-100 font-mono text-xs focus:outline-none cursor-pointer w-full text-left"
-                    title={isAr ? 'إلى تاريخ' : 'To Date'}
-                  />
-                </div>
+                <RtlDateField
+                  value={endDate}
+                  onChange={setEndDate}
+                  label={isAr ? 'إلى:' : 'To:'}
+                  iconClassName="text-teal-700"
+                  isAr={isAr}
+                  className="min-w-[140px]"
+                  title={isAr ? 'إلى تاريخ' : 'To Date'}
+                />
 
                 {(startDate || endDate) && (
                   <button
@@ -1074,7 +1092,7 @@ export const FundsView: React.FC<FundsViewProps> = ({
                       setStartDate('');
                       setEndDate('');
                     }}
-                    className="px-2.5 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition-colors text-xs font-bold cursor-pointer"
+                    className="px-2.5 py-1.5 rounded-xl bg-white hover:bg-slate-100 text-black border border-slate-300 transition-colors text-xs font-black cursor-pointer"
                   >
                     {isAr ? 'تفريغ التواريخ' : 'Clear Dates'}
                   </button>
@@ -1084,12 +1102,12 @@ export const FundsView: React.FC<FundsViewProps> = ({
           </div>
 
           {/* Grid-lined Transactions Table */}
-          <div className="overflow-x-auto rounded-xl border border-slate-300 shadow-2xs bg-white">
-            <table className="w-full text-center text-xs border-collapse border border-slate-300">
+          <div className="overflow-x-auto print:overflow-visible rounded-xl border border-slate-300 shadow-2xs bg-white">
+            <table className="w-full text-center text-xs sm:text-sm border-collapse border border-slate-300">
               <thead>
-                <tr className="bg-slate-100 text-slate-900 font-black">
+                <tr className="bg-slate-100 text-black font-black">
                   {canDelete && (
-                    <th className="border border-slate-300 py-2.5 px-3 w-10">
+                    <th className="border border-slate-300 py-2.5 px-3 w-10 print:hidden">
                       <input
                         type="checkbox"
                         checked={filteredTransactions.length > 0 && filteredTransactions.every(tx => selectedTxIds.includes(tx.id))}
@@ -1106,11 +1124,11 @@ export const FundsView: React.FC<FundsViewProps> = ({
                   <th className="border border-slate-300 py-2.5 px-3">{isAr ? 'المندوب / المستخدم' : 'Rep'}</th>
                   <th className="border border-slate-300 py-2.5 px-3">{isAr ? 'التاريخ والوقت' : 'Date'}</th>
                   {(canEdit || canDelete) && (
-                    <th className="border border-slate-300 py-2.5 px-3 w-20">{isAr ? 'العمليات' : 'Actions'}</th>
+                    <th className="border border-slate-300 py-2.5 px-3 w-20 print:hidden">{isAr ? 'العمليات' : 'Actions'}</th>
                   )}
                 </tr>
               </thead>
-              <tbody className="font-semibold text-slate-800 bg-white">
+              <tbody className="font-bold text-black bg-white">
                 {filteredTransactions.length > 0 ? (
                   filteredTransactions.map((tx) => {
                     const fund = funds.find((f) => f.id === tx.fundId);
@@ -1130,9 +1148,9 @@ export const FundsView: React.FC<FundsViewProps> = ({
                      }
 
                      return (
-                       <tr key={tx.id} className={`hover:bg-slate-50 dark:hover:bg-slate-900/40 transition-colors ${selectedTxIds.includes(tx.id) ? 'bg-blue-50/50 dark:bg-blue-950/20' : ''}`}>
+                       <tr key={tx.id} className={`hover:bg-slate-50 transition-colors ${selectedTxIds.includes(tx.id) ? 'bg-blue-50/50' : ''}`}>
                          {canDelete && (
-                           <td className="border border-slate-200 dark:border-slate-700 py-2 px-3">
+                           <td className="border border-slate-300 py-2.5 px-3 print:hidden">
                              <input
                                type="checkbox"
                                checked={selectedTxIds.includes(tx.id)}
@@ -1141,39 +1159,39 @@ export const FundsView: React.FC<FundsViewProps> = ({
                              />
                            </td>
                          )}
-                         <td className="border border-slate-200 dark:border-slate-700 py-2 px-3">
+                         <td className="border border-slate-300 py-2.5 px-3">
                            <span
-                             className={`inline-flex items-center gap-1 font-extrabold px-2.5 py-1 rounded-full text-[10px] ${
+                             className={`inline-flex items-center gap-1 font-black px-2.5 py-1 rounded-full text-xs ${
                                isCredit
-                                 ? 'bg-emerald-100 dark:bg-emerald-950 text-emerald-800 dark:text-emerald-200'
+                                 ? 'bg-emerald-100 text-emerald-900 border border-emerald-200'
                                  : isExpense
-                                 ? 'bg-rose-100 dark:bg-rose-950 text-rose-800 dark:text-rose-200'
-                                 : 'bg-blue-100 dark:bg-blue-950 text-blue-800 dark:text-blue-200'
+                                 ? 'bg-rose-100 text-rose-900 border border-rose-200'
+                                 : 'bg-blue-100 text-blue-900 border border-blue-200'
                              }`}
                            >
                              {getTransactionTypeName(tx.type, tx)}
                            </span>
                          </td>
-                        <td className="border border-slate-200 dark:border-slate-700 py-2 px-3 font-bold text-slate-900 dark:text-slate-100">
+                        <td className="border border-slate-300 py-2.5 px-3 font-black text-black">
                           {fund ? fund.name : '-'}
                           {targetFund && (
-                            <span className="text-[10px] text-blue-600 dark:text-blue-400 block font-bold">
+                            <span className="text-xs text-blue-700 block font-black">
                               إلى: {targetFund.name}
                             </span>
                           )}
                         </td>
-                        <td className="border border-slate-200 dark:border-slate-700 py-2 px-3 font-black text-xs dir-ltr text-center">
-                          <span className={isCredit ? 'text-emerald-600 dark:text-emerald-400' : isExpense ? 'text-rose-600 dark:text-rose-400' : 'text-blue-600 dark:text-blue-400'}>
+                        <td className="border border-slate-300 py-2.5 px-3 font-black text-xs sm:text-sm dir-ltr text-center">
+                          <span className={isCredit ? 'text-emerald-700' : isExpense ? 'text-rose-700' : 'text-blue-700'}>
                             {isCredit ? '+' : isExpense ? '-' : ''}{tx.amount.toLocaleString('en-US')} د.ع
                           </span>
                         </td>
-                        <td className="border border-slate-200 dark:border-slate-700 py-2 px-3 text-slate-600 dark:text-slate-300">
+                        <td className="border border-slate-300 py-2.5 px-3 text-black font-bold">
                           {tx.note || '-'}
                         </td>
-                        <td className="border border-slate-200 dark:border-slate-700 py-2 px-3 font-bold text-slate-600 dark:text-slate-300">
+                        <td className="border border-slate-300 py-2.5 px-3 font-black text-black">
                           {tx.repName || '-'}
                         </td>
-                        <td className="border border-slate-200 dark:border-slate-700 py-2 px-3 text-slate-400 text-[11px] dir-ltr text-center font-mono">
+                        <td className="border border-slate-300 py-2.5 px-3 text-black font-bold text-xs dir-ltr text-center font-mono whitespace-nowrap">
                           {new Date(tx.createdAt).toLocaleString('en-US', {
                             dateStyle: 'short',
                             timeStyle: 'short',
@@ -1181,7 +1199,7 @@ export const FundsView: React.FC<FundsViewProps> = ({
                           })}
                         </td>
                         {(canEdit || canDelete) && (
-                          <td className="border border-slate-200 dark:border-slate-700 py-2 px-3">
+                          <td className="border border-slate-300 py-2.5 px-3 print:hidden">
                             <div className="flex items-center justify-center gap-1">
                               {canEdit && (
                                 <button
@@ -1191,10 +1209,10 @@ export const FundsView: React.FC<FundsViewProps> = ({
                                     setEditTxAmount(tx.amount.toString());
                                     setEditTxNote(tx.note || '');
                                   }}
-                                  className="p-1 rounded-md bg-blue-50 hover:bg-blue-100 text-blue-600 dark:bg-blue-950 dark:text-blue-300 transition-colors cursor-pointer"
+                                  className="p-1.5 rounded-md bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 transition-colors cursor-pointer"
                                   title={isAr ? 'تعديل الحركة' : 'Edit'}
                                 >
-                                  <Edit2 className="w-3 h-3" />
+                                  <Edit2 className="w-3.5 h-3.5" />
                                 </button>
                               )}
                               {canDelete && (
@@ -1207,10 +1225,10 @@ export const FundsView: React.FC<FundsViewProps> = ({
                                       onDeleteFundTransaction?.(tx);
                                     }
                                   }}
-                                  className="p-1 rounded-md bg-rose-50 hover:bg-rose-100 text-rose-600 dark:bg-rose-950 dark:text-rose-300 transition-colors cursor-pointer"
+                                  className="p-1.5 rounded-md bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 transition-colors cursor-pointer"
                                   title={isAr ? 'حذف الحركة' : 'Delete'}
                                 >
-                                  <Trash2 className="w-3 h-3" />
+                                  <Trash2 className="w-3.5 h-3.5" />
                                 </button>
                               )}
                             </div>
@@ -1221,7 +1239,7 @@ export const FundsView: React.FC<FundsViewProps> = ({
                   })
                 ) : (
                   <tr>
-                    <td colSpan={6 + (canEdit || canDelete ? 1 : 0) + (canDelete ? 1 : 0)} className="border border-slate-200 dark:border-slate-700 py-8 text-center text-slate-400 font-medium">
+                    <td colSpan={6 + (canEdit || canDelete ? 1 : 0) + (canDelete ? 1 : 0)} className="border border-slate-300 py-8 text-center text-black font-bold">
                       {isAr ? 'لا توجد حركات مالية مسجلة بعد' : 'No recorded transactions yet'}
                     </td>
                   </tr>
@@ -1234,16 +1252,16 @@ export const FundsView: React.FC<FundsViewProps> = ({
 
       {/* Deposit / Withdraw / Expense Modal */}
       {isDepositWithdrawModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-slate-900/60 backdrop-blur-sm animate-in fade-in duration-200 dir-rtl">
-          <div className="bg-white dark:bg-slate-800 rounded-3xl w-full max-w-xl sm:max-w-2xl p-6 shadow-2xl border border-slate-200 dark:border-slate-700 space-y-4">
-            <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-700 pb-3">
-              <h3 className="text-base font-extrabold text-slate-900 dark:text-slate-100 flex items-center gap-2">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-slate-900/60 backdrop-blur-sm animate-in fade-in duration-200 dir-rtl print:hidden">
+          <div className="bg-white text-black rounded-3xl w-full max-w-xl sm:max-w-2xl p-6 shadow-2xl border border-slate-300 space-y-4">
+            <div className="flex items-center justify-between border-b border-slate-200 pb-3">
+              <h3 className="text-base font-black text-black flex items-center gap-2">
                 {dwType === 'deposit' ? (
-                  <ArrowDownLeft className="w-5 h-5 text-emerald-500" />
+                  <ArrowDownLeft className="w-5 h-5 text-emerald-600" />
                 ) : dwType === 'expense' ? (
-                  <ReceiptText className="w-5 h-5 text-amber-500" />
+                  <ReceiptText className="w-5 h-5 text-amber-600" />
                 ) : (
-                  <ArrowUpRight className="w-5 h-5 text-rose-500" />
+                  <ArrowUpRight className="w-5 h-5 text-rose-600" />
                 )}
                 <span>
                   {dwType === 'deposit'
@@ -1255,22 +1273,21 @@ export const FundsView: React.FC<FundsViewProps> = ({
               </h3>
               <button
                 onClick={() => setIsDepositWithdrawModalOpen(false)}
-                className="p-1 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
+                className="p-1 text-black hover:bg-slate-100 rounded-lg cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            <form onSubmit={handleDWSubmit} className="space-y-3 text-xs">
-              {/* Type selector toggle inside modal */}
-              <div className="grid grid-cols-3 gap-1 bg-slate-100 dark:bg-slate-900 p-1 rounded-xl">
+            <form onSubmit={handleDWSubmit} className="space-y-3 text-xs sm:text-sm">
+              <div className="grid grid-cols-3 gap-1 bg-slate-100 border border-slate-200 p-1 rounded-xl">
                 <button
                   type="button"
                   onClick={() => setDwType('deposit')}
-                  className={`py-2 rounded-lg font-bold transition-colors ${
+                  className={`py-2 rounded-lg font-black transition-colors cursor-pointer ${
                     dwType === 'deposit'
                       ? 'bg-emerald-600 text-white shadow-xs'
-                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900'
+                      : 'text-black'
                   }`}
                 >
                   {isAr ? 'إيداع للصندوق' : 'Deposit'}
@@ -1278,10 +1295,10 @@ export const FundsView: React.FC<FundsViewProps> = ({
                 <button
                   type="button"
                   onClick={() => setDwType('expense')}
-                  className={`py-2 rounded-lg font-bold transition-colors ${
+                  className={`py-2 rounded-lg font-black transition-colors cursor-pointer ${
                     dwType === 'expense'
                       ? 'bg-amber-600 text-white shadow-xs'
-                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900'
+                      : 'text-black'
                   }`}
                 >
                   {isAr ? 'مصروفات' : 'Expense'}
@@ -1289,10 +1306,10 @@ export const FundsView: React.FC<FundsViewProps> = ({
                 <button
                   type="button"
                   onClick={() => setDwType('withdraw')}
-                  className={`py-2 rounded-lg font-bold transition-colors ${
+                  className={`py-2 rounded-lg font-black transition-colors cursor-pointer ${
                     dwType === 'withdraw'
                       ? 'bg-rose-600 text-white shadow-xs'
-                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900'
+                      : 'text-black'
                   }`}
                 >
                   {isAr ? 'سحب نقدي' : 'Withdraw'}
@@ -1300,13 +1317,13 @@ export const FundsView: React.FC<FundsViewProps> = ({
               </div>
 
               <div>
-                <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
+                <label className="block font-black text-black mb-1">
                   {isAr ? 'اختيار الصندوق *' : 'Select Fund *'}
                 </label>
                 <select
                   value={dwFundId}
                   onChange={(e) => setDwFundId(e.target.value)}
-                  className="w-full px-3 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 font-bold text-slate-900 dark:text-slate-100 focus:outline-none"
+                  className="w-full px-3 py-2.5 rounded-xl border border-slate-300 bg-white font-bold text-black focus:outline-none"
                 >
                   {funds.map((f) => (
                     <option key={f.id} value={f.id}>
@@ -1317,7 +1334,7 @@ export const FundsView: React.FC<FundsViewProps> = ({
               </div>
 
               <div>
-                <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
+                <label className="block font-black text-black mb-1">
                   {isAr ? 'المبلغ (د.ع) *' : 'Amount (IQD) *'}
                 </label>
                 <input
@@ -1331,17 +1348,17 @@ export const FundsView: React.FC<FundsViewProps> = ({
                     setDwAmount(converted.replace(/[^0-9]/g, ''));
                   }}
                   placeholder="50000"
-                  className="w-full px-3 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-sm font-black text-slate-900 dark:text-slate-100 focus:outline-none dir-ltr text-left font-mono"
+                  className="w-full px-3 py-2.5 rounded-xl border border-slate-300 bg-white text-sm font-black text-black focus:outline-none dir-ltr text-left font-mono"
                 />
                 {dwAmount && Number(dwAmount) > 0 && (
-                  <div className="mt-1 text-xs font-black text-emerald-600 dark:text-emerald-400 dir-ltr text-left font-mono">
+                  <div className="mt-1 text-xs font-black text-emerald-700 dir-ltr text-left font-mono">
                     = {Number(dwAmount).toLocaleString('en-US')} د.ع
                   </div>
                 )}
               </div>
 
               <div>
-                <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
+                <label className="block font-black text-black mb-1">
                   {isAr ? 'ملاحظة / تفاصيل البيان' : 'Note / Reason'}
                 </label>
                 <input
@@ -1353,14 +1370,14 @@ export const FundsView: React.FC<FundsViewProps> = ({
                       ? isAr ? 'مثال: أجور كهرباء، صيانة، وقود...' : 'e.g. Utilities, Maintenance...'
                       : isAr ? 'مثال: رأس مال إضافي، سحب أرباح...' : 'e.g. Capital deposit...'
                   }
-                  className="w-full px-3 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-none"
+                  className="w-full px-3 py-2.5 rounded-xl border border-slate-300 bg-white text-black font-bold focus:outline-none"
                 />
               </div>
 
               <div className="pt-3 flex gap-2">
                 <button
                   type="submit"
-                  className={`flex-1 py-2.5 rounded-xl font-black text-white text-xs ${
+                  className={`flex-1 py-2.5 rounded-xl font-black text-white text-xs sm:text-sm cursor-pointer ${
                     dwType === 'deposit'
                       ? 'bg-emerald-600 hover:bg-emerald-700'
                       : dwType === 'expense'
@@ -1373,7 +1390,7 @@ export const FundsView: React.FC<FundsViewProps> = ({
                 <button
                   type="button"
                   onClick={() => setIsDepositWithdrawModalOpen(false)}
-                  className="px-4 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300 font-bold"
+                  className="px-4 py-2.5 rounded-xl bg-slate-100 border border-slate-300 text-black font-bold cursor-pointer"
                 >
                   {isAr ? 'إلغاء' : 'Cancel'}
                 </button>
@@ -1385,24 +1402,24 @@ export const FundsView: React.FC<FundsViewProps> = ({
 
       {/* Transfer Modal */}
       {isTransferModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-slate-900/60 backdrop-blur-sm animate-in fade-in duration-200 dir-rtl">
-          <div className="bg-white dark:bg-slate-800 rounded-3xl w-full max-w-xl sm:max-w-2xl p-6 shadow-2xl border border-slate-200 dark:border-slate-700 space-y-4">
-            <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-700 pb-3">
-              <h3 className="text-base font-extrabold text-slate-900 dark:text-slate-100 flex items-center gap-2">
-                <ArrowRightLeft className="w-5 h-5 text-blue-500" />
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-slate-900/60 backdrop-blur-sm animate-in fade-in duration-200 dir-rtl print:hidden">
+          <div className="bg-white text-black rounded-3xl w-full max-w-xl sm:max-w-2xl p-6 shadow-2xl border border-slate-300 space-y-4">
+            <div className="flex items-center justify-between border-b border-slate-200 pb-3">
+              <h3 className="text-base font-black text-black flex items-center gap-2">
+                <ArrowRightLeft className="w-5 h-5 text-blue-600" />
                 <span>{isAr ? 'تحويل مالي بين الصناديق' : 'Transfer Between Funds'}</span>
               </h3>
               <button
                 onClick={() => setIsTransferModalOpen(false)}
-                className="p-1 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
+                className="p-1 text-black hover:bg-slate-100 rounded-lg cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            <form onSubmit={handleTransferSubmit} className="space-y-3 text-xs">
+            <form onSubmit={handleTransferSubmit} className="space-y-3 text-xs sm:text-sm">
               <div>
-                <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
+                <label className="block font-black text-black mb-1">
                   {isAr ? 'من صندوق (السحب من) *' : 'From Fund *'}
                 </label>
                 <select
@@ -1413,7 +1430,7 @@ export const FundsView: React.FC<FundsViewProps> = ({
                     const sourceFund = funds.find((f) => f.id === srcId);
                     setTransferAmount(sourceFund ? sourceFund.balance.toString() : '');
                   }}
-                  className="w-full px-3 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 font-bold text-slate-900 dark:text-slate-100 focus:outline-none"
+                  className="w-full px-3 py-2.5 rounded-xl border border-slate-300 bg-white font-bold text-black focus:outline-none"
                 >
                   {funds.map((f) => (
                     <option key={f.id} value={f.id}>
@@ -1424,13 +1441,13 @@ export const FundsView: React.FC<FundsViewProps> = ({
               </div>
 
               <div>
-                <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
+                <label className="block font-black text-black mb-1">
                   {isAr ? 'إلى صندوق (الإيداع فيه) *' : 'To Fund *'}
                 </label>
                 <select
                   value={transferTargetId}
                   onChange={(e) => setTransferTargetId(e.target.value)}
-                  className="w-full px-3 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 font-bold text-slate-900 dark:text-slate-100 focus:outline-none"
+                  className="w-full px-3 py-2.5 rounded-xl border border-slate-300 bg-white font-bold text-black focus:outline-none"
                 >
                   {funds
                     .filter((f) => f.id !== transferSourceId)
@@ -1444,14 +1461,14 @@ export const FundsView: React.FC<FundsViewProps> = ({
 
               <div>
                 <div className="flex items-center justify-between mb-1">
-                  <label className="block font-bold text-slate-700 dark:text-slate-300">
+                  <label className="block font-black text-black">
                     {isAr ? 'مبلغ التحويل (د.ع) *' : 'Transfer Amount (IQD) *'}
                   </label>
                   {(() => {
                     const src = funds.find((f) => f.id === transferSourceId);
                     if (!src) return null;
                     return (
-                      <span className="text-[11px] font-bold text-blue-600 dark:text-blue-400 dir-ltr font-mono">
+                      <span className="text-xs font-black text-blue-700 dir-ltr font-mono">
                         {isAr ? `الرصيد المتاح: ${src.balance.toLocaleString('en-US')} د.ع` : `Available: ${src.balance.toLocaleString('en-US')} IQD`}
                       </span>
                     );
@@ -1469,21 +1486,21 @@ export const FundsView: React.FC<FundsViewProps> = ({
                       setTransferAmount(converted.replace(/[^0-9]/g, ''));
                     }}
                     placeholder="250000"
-                    className="w-full px-3 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-sm font-black text-slate-900 dark:text-slate-100 focus:outline-none dir-ltr text-left font-mono"
+                    className="w-full px-3 py-2.5 rounded-xl border border-slate-300 bg-white text-sm font-black text-black focus:outline-none dir-ltr text-left font-mono"
                   />
                   {transferAmount && Number(transferAmount) > 0 && (
-                    <div className="mt-1 text-xs font-black text-blue-600 dark:text-blue-400 dir-ltr text-left font-mono">
+                    <div className="mt-1 text-xs font-black text-blue-700 dir-ltr text-left font-mono">
                       = {Number(transferAmount).toLocaleString('en-US')} د.ع
                     </div>
                   )}
                 </div>
-                <p className="mt-1 text-[10px] text-slate-500 dark:text-slate-400">
+                <p className="mt-1 text-xs text-black font-bold">
                   {isAr ? 'تم إدراج رصيد الصندوق تلقائياً بالأرقام الإنكليزية، ويمكنك تعديله لأي مبلغ ترغب بتحويله.' : 'Fund balance pre-filled automatically; you can edit it to any amount.'}
                 </p>
               </div>
 
               <div>
-                <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
+                <label className="block font-black text-black mb-1">
                   {isAr ? 'ملاحظة التحويل' : 'Note'}
                 </label>
                 <input
@@ -1491,21 +1508,21 @@ export const FundsView: React.FC<FundsViewProps> = ({
                   value={transferNote}
                   onChange={(e) => setTransferNote(e.target.value)}
                   placeholder={isAr ? 'مثال: مناقلة سيولة نقدية' : 'Transfer note...'}
-                  className="w-full px-3 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-none"
+                  className="w-full px-3 py-2.5 rounded-xl border border-slate-300 bg-white text-black font-bold focus:outline-none"
                 />
               </div>
 
               <div className="pt-3 flex gap-2">
                 <button
                   type="submit"
-                  className="flex-1 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 font-black text-white text-xs"
+                  className="flex-1 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 font-black text-white text-xs sm:text-sm cursor-pointer"
                 >
                   {isAr ? 'إجراء التحويل الآن' : 'Execute Transfer'}
                 </button>
                 <button
                   type="button"
                   onClick={() => setIsTransferModalOpen(false)}
-                  className="px-4 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300 font-bold"
+                  className="px-4 py-2.5 rounded-xl bg-slate-100 border border-slate-300 text-black font-bold cursor-pointer"
                 >
                   {isAr ? 'إلغاء' : 'Cancel'}
                 </button>
@@ -1517,30 +1534,30 @@ export const FundsView: React.FC<FundsViewProps> = ({
 
       {/* Add / Edit Fund Modal */}
       {isFundModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-slate-900/60 backdrop-blur-sm animate-in fade-in duration-200 dir-rtl">
-          <div className="bg-white dark:bg-slate-800 rounded-3xl w-full max-w-xl sm:max-w-2xl p-6 shadow-2xl border border-slate-200 dark:border-slate-700 space-y-4">
-            <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-700 pb-3">
-              <h3 className="text-base font-extrabold text-slate-900 dark:text-slate-100 flex items-center gap-2">
-                <Wallet className="w-5 h-5 text-blue-500" />
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-slate-900/60 backdrop-blur-sm animate-in fade-in duration-200 dir-rtl print:hidden">
+          <div className="bg-white text-black rounded-3xl w-full max-w-xl sm:max-w-2xl p-6 shadow-2xl border border-slate-300 space-y-4">
+            <div className="flex items-center justify-between border-b border-slate-200 pb-3">
+              <h3 className="text-base font-black text-black flex items-center gap-2">
+                <Wallet className="w-5 h-5 text-blue-600" />
                 <span>{editingFund ? (isAr ? 'تعديل بيانات الصندوق' : 'Edit Fund') : (isAr ? 'إضافة صندوق مالي جديد' : 'Add New Cash Fund')}</span>
               </h3>
               <button
                 onClick={() => setIsFundModalOpen(false)}
-                className="p-1 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
+                className="p-1 text-black hover:bg-slate-100 rounded-lg cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
             {fundError && (
-              <div className="p-2.5 rounded-xl bg-red-500/10 border border-red-500/30 text-red-600 dark:text-red-400 text-xs font-bold text-center">
+              <div className="p-2.5 rounded-xl bg-red-50 border border-red-300 text-red-700 text-xs font-black text-center">
                 {fundError}
               </div>
             )}
 
-            <form onSubmit={handleFundSubmit} className="space-y-3 text-xs">
+            <form onSubmit={handleFundSubmit} className="space-y-3 text-xs sm:text-sm">
               <div>
-                <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
+                <label className="block font-black text-black mb-1">
                   {isAr ? 'اسم الصندوق الخزني *' : 'Fund Name *'}
                 </label>
                 <input
@@ -1549,12 +1566,12 @@ export const FundsView: React.FC<FundsViewProps> = ({
                   value={fundName}
                   onChange={(e) => setFundName(e.target.value)}
                   placeholder={isAr ? 'مثال: صندوق الكرخ والمنصور' : 'e.g. Karkh Main Fund'}
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-slate-100 font-bold text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 bg-white text-black font-bold text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/20"
                 />
               </div>
 
               <div>
-                <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
+                <label className="block font-black text-black mb-1">
                   {isAr ? 'الرصيد الأولي (د.ع)' : 'Initial Balance (IQD)'}
                 </label>
                 <input
@@ -1562,12 +1579,12 @@ export const FundsView: React.FC<FundsViewProps> = ({
                   value={fundBalance}
                   onChange={(e) => setFundBalance(e.target.value)}
                   placeholder="0"
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-sm font-black text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 bg-white text-sm font-black text-black focus:outline-none focus:ring-2 focus:ring-blue-500/20"
                 />
               </div>
 
               <div>
-                <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
+                <label className="block font-black text-black mb-1">
                   {isAr ? 'الوصف' : 'Description'}
                 </label>
                 <input
@@ -1576,21 +1593,21 @@ export const FundsView: React.FC<FundsViewProps> = ({
                   value={fundDescription}
                   onChange={(e) => setFundDescription(e.target.value)}
                   placeholder={isAr ? 'وصف الصندوق...' : 'Fund description...'}
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 bg-white text-black font-bold focus:outline-none focus:ring-2 focus:ring-blue-500/20"
                 />
               </div>
 
               <div className="pt-3 flex gap-2">
                 <button
                   type="submit"
-                  className="flex-1 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 font-black text-white text-xs"
+                  className="flex-1 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 font-black text-white text-xs sm:text-sm cursor-pointer"
                 >
                   {editingFund ? (isAr ? 'حفظ التعديلات' : 'Save Changes') : (isAr ? 'إنشاء الصندوق' : 'Create Fund')}
                 </button>
                 <button
                   type="button"
                   onClick={() => setIsFundModalOpen(false)}
-                  className="px-4 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300 font-bold"
+                  className="px-4 py-2.5 rounded-xl bg-slate-100 border border-slate-300 text-black font-bold cursor-pointer"
                 >
                   {isAr ? 'إلغاء' : 'Cancel'}
                 </button>
@@ -1602,30 +1619,30 @@ export const FundsView: React.FC<FundsViewProps> = ({
 
       {/* Add / Edit List Modal */}
       {isListModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-slate-900/60 backdrop-blur-sm animate-in fade-in duration-200 dir-rtl">
-          <div className="bg-white dark:bg-slate-800 rounded-3xl w-full max-w-xl sm:max-w-2xl p-6 shadow-2xl border border-slate-200 dark:border-slate-700 space-y-4">
-            <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-700 pb-3">
-              <h3 className="text-base font-extrabold text-slate-900 dark:text-slate-100 flex items-center gap-2">
-                <FolderKanban className="w-5 h-5 text-amber-500" />
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-slate-900/60 backdrop-blur-sm animate-in fade-in duration-200 dir-rtl print:hidden">
+          <div className="bg-white text-black rounded-3xl w-full max-w-xl sm:max-w-2xl p-6 shadow-2xl border border-slate-300 space-y-4">
+            <div className="flex items-center justify-between border-b border-slate-200 pb-3">
+              <h3 className="text-base font-black text-black flex items-center gap-2">
+                <FolderKanban className="w-5 h-5 text-amber-600" />
                 <span>{editingList ? (isAr ? 'تعديل القائمة' : 'Edit List') : (isAr ? 'إضافة قائمة زبائن جديدة' : 'Add New Customer List')}</span>
               </h3>
               <button
                 onClick={() => setIsListModalOpen(false)}
-                className="p-1 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
+                className="p-1 text-black hover:bg-slate-100 rounded-lg cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
             {listError && (
-              <div className="p-2.5 rounded-xl bg-red-500/10 border border-red-500/30 text-red-600 dark:text-red-400 text-xs font-bold text-center">
+              <div className="p-2.5 rounded-xl bg-red-50 border border-red-300 text-red-700 text-xs font-black text-center">
                 {listError}
               </div>
             )}
 
-            <form onSubmit={handleListSubmit} className="space-y-3 text-xs">
+            <form onSubmit={handleListSubmit} className="space-y-3 text-xs sm:text-sm">
               <div>
-                <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
+                <label className="block font-black text-black mb-1">
                   {isAr ? 'اسم قائمة الزبائن *' : 'List Name *'}
                 </label>
                 <input
@@ -1634,18 +1651,18 @@ export const FundsView: React.FC<FundsViewProps> = ({
                   value={listName}
                   onChange={(e) => setListName(e.target.value)}
                   placeholder={isAr ? 'مثال: قائمة الكرخ 1' : 'e.g. List Karkh 1'}
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-slate-100 font-bold text-sm focus:outline-none focus:ring-2 focus:ring-amber-500/20"
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 bg-white text-black font-bold text-sm focus:outline-none focus:ring-2 focus:ring-amber-500/20"
                 />
               </div>
 
               <div>
-                <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
+                <label className="block font-black text-black mb-1">
                   {isAr ? 'ربط بالصندوق المالي *' : 'Link to Cash Fund *'}
                 </label>
                 <select
                   value={listFundId}
                   onChange={(e) => setListFundId(e.target.value)}
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 font-bold text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-amber-500/20"
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 bg-white font-bold text-black focus:outline-none focus:ring-2 focus:ring-amber-500/20"
                 >
                   {funds.map((f) => (
                     <option key={f.id} value={f.id}>
@@ -1656,7 +1673,7 @@ export const FundsView: React.FC<FundsViewProps> = ({
               </div>
 
               <div>
-                <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
+                <label className="block font-black text-black mb-1">
                   {isAr ? 'ملاحظات القائمة' : 'Description'}
                 </label>
                 <input
@@ -1665,13 +1682,12 @@ export const FundsView: React.FC<FundsViewProps> = ({
                   value={listDescription}
                   onChange={(e) => setListDescription(e.target.value)}
                   placeholder={isAr ? 'وصف أو منطقة القائمة...' : 'List notes...'}
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-amber-500/20"
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 bg-white text-black font-bold focus:outline-none focus:ring-2 focus:ring-amber-500/20"
                 />
               </div>
 
-              {/* اختيار تصميم وصل الزبون */}
               <div>
-                <label className="block font-bold text-slate-700 dark:text-slate-300 mb-2">
+                <label className="block font-black text-black mb-2">
                   {isAr ? 'تصميم وصل الزبون لهذه القائمة' : 'Customer Receipt Template'}
                 </label>
                 <div className="grid grid-cols-2 gap-2">
@@ -1680,13 +1696,13 @@ export const FundsView: React.FC<FundsViewProps> = ({
                     onClick={() => setListReceiptTemplate('template_1')}
                     className={`p-3 rounded-2xl border text-center transition-all cursor-pointer flex flex-col items-center gap-1 ${
                       listReceiptTemplate === 'template_1'
-                        ? 'border-amber-500 bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 ring-2 ring-amber-500/30'
-                        : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
+                        ? 'border-amber-500 bg-amber-50 text-black ring-2 ring-amber-500/30'
+                        : 'border-slate-300 bg-white text-black hover:bg-slate-50'
                     }`}
                   >
-                    <Receipt className="w-5 h-5 text-amber-600 dark:text-amber-400" />
+                    <Receipt className="w-5 h-5 text-amber-700" />
                     <span className="font-black text-xs">{isAr ? 'وصل 1 (الافتراضي)' : 'Receipt 1 (Default)'}</span>
-                    <span className="text-[10px] opacity-75">{isAr ? 'التصميم الكلاسيكي الحالي' : 'Current classic layout'}</span>
+                    <span className="text-[11px] font-bold">{isAr ? 'التصميم الكلاسيكي الحالي' : 'Current classic layout'}</span>
                   </button>
 
                   <button
@@ -1694,13 +1710,13 @@ export const FundsView: React.FC<FundsViewProps> = ({
                     onClick={() => setListReceiptTemplate('template_2')}
                     className={`p-3 rounded-2xl border text-center transition-all cursor-pointer flex flex-col items-center gap-1 ${
                       listReceiptTemplate === 'template_2'
-                        ? 'border-blue-500 bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 ring-2 ring-blue-500/30'
-                        : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
+                        ? 'border-blue-500 bg-blue-50 text-black ring-2 ring-blue-500/30'
+                        : 'border-slate-300 bg-white text-black hover:bg-slate-50'
                     }`}
                   >
-                    <FolderKanban className="w-5 h-5 text-blue-600 dark:text-blue-400" />
+                    <FolderKanban className="w-5 h-5 text-blue-700" />
                     <span className="font-black text-xs">{isAr ? 'وصل 2 (جداول)' : 'Receipt 2 (Tables)'}</span>
-                    <span className="text-[10px] opacity-75">{isAr ? 'جداول وبيانات منظمة' : 'Structured tables layout'}</span>
+                    <span className="text-[11px] font-bold">{isAr ? 'جداول وبيانات منظمة' : 'Structured tables layout'}</span>
                   </button>
                 </div>
               </div>
@@ -1708,14 +1724,14 @@ export const FundsView: React.FC<FundsViewProps> = ({
               <div className="pt-3 flex gap-2">
                 <button
                   type="submit"
-                  className="flex-1 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-600 font-black text-white text-xs"
+                  className="flex-1 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-600 font-black text-white text-xs sm:text-sm cursor-pointer"
                 >
                   {editingList ? (isAr ? 'حفظ التعديلات' : 'Save Changes') : (isAr ? 'إنشاء القائمة' : 'Create List')}
                 </button>
                 <button
                   type="button"
                   onClick={() => setIsListModalOpen(false)}
-                  className="px-4 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300 font-bold"
+                  className="px-4 py-2.5 rounded-xl bg-slate-100 border border-slate-300 text-black font-bold cursor-pointer"
                 >
                   {isAr ? 'إلغاء' : 'Cancel'}
                 </button>
@@ -1724,18 +1740,19 @@ export const FundsView: React.FC<FundsViewProps> = ({
           </div>
         </div>
       )}
+
       {/* Edit Transaction Modal */}
       {editingTx && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-slate-900/60 backdrop-blur-sm animate-in fade-in duration-200 dir-rtl">
-          <div className="bg-white dark:bg-slate-800 rounded-3xl w-full max-w-xl sm:max-w-2xl p-6 shadow-2xl border border-slate-200 dark:border-slate-700 space-y-4">
-            <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-700 pb-3">
-              <h3 className="text-base font-extrabold text-slate-900 dark:text-slate-100 flex items-center gap-2">
-                <Edit2 className="w-5 h-5 text-blue-500" />
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-slate-900/60 backdrop-blur-sm animate-in fade-in duration-200 dir-rtl print:hidden">
+          <div className="bg-white text-black rounded-3xl w-full max-w-xl sm:max-w-2xl p-6 shadow-2xl border border-slate-300 space-y-4">
+            <div className="flex items-center justify-between border-b border-slate-200 pb-3">
+              <h3 className="text-base font-black text-black flex items-center gap-2">
+                <Edit2 className="w-5 h-5 text-blue-600" />
                 <span>{isAr ? 'تعديل الحركة المالية' : 'Edit Transaction'}</span>
               </h3>
               <button
                 onClick={() => setEditingTx(null)}
-                className="p-1 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
+                className="p-1 text-black hover:bg-slate-100 rounded-lg cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
@@ -1748,29 +1765,29 @@ export const FundsView: React.FC<FundsViewProps> = ({
                 onUpdateFundTransaction?.(editingTx, Number(editTxAmount), editTxNote.trim());
                 setEditingTx(null);
               }}
-              className="space-y-4 text-xs"
+              className="space-y-4 text-xs sm:text-sm"
             >
               <div>
-                <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
+                <label className="block font-black text-black mb-1">
                   {isAr ? 'المبلغ *' : 'Amount *'}
                 </label>
                 <input
                   type="number"
                   value={editTxAmount}
                   onChange={(e) => setEditTxAmount(e.target.value)}
-                  className="w-full px-3 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-sm font-black text-slate-900 dark:text-slate-100 focus:outline-none"
+                  className="w-full px-3 py-2.5 rounded-xl border border-slate-300 bg-white text-sm font-black text-black focus:outline-none"
                   required
                 />
               </div>
 
               <div>
-                <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
+                <label className="block font-black text-black mb-1">
                   {isAr ? 'التفاصيل / البيان *' : 'Details / Note *'}
                 </label>
                 <textarea
                   value={editTxNote}
                   onChange={(e) => setEditTxNote(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs text-slate-900 dark:text-slate-100 focus:outline-none"
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs sm:text-sm font-bold text-black focus:outline-none"
                   rows={3}
                   required
                 />
@@ -1779,14 +1796,14 @@ export const FundsView: React.FC<FundsViewProps> = ({
               <div className="pt-3 flex gap-2">
                 <button
                   type="submit"
-                  className="flex-1 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-extrabold text-xs shadow-md transition-colors cursor-pointer"
+                  className="flex-1 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-black text-xs sm:text-sm shadow-md transition-colors cursor-pointer"
                 >
                   {isAr ? 'حفظ التغييرات' : 'Save Changes'}
                 </button>
                 <button
                   type="button"
                   onClick={() => setEditingTx(null)}
-                  className="flex-1 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-700 dark:hover:bg-slate-600 text-slate-700 dark:text-slate-200 font-extrabold text-xs transition-colors cursor-pointer"
+                  className="flex-1 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 border border-slate-300 text-black font-black text-xs sm:text-sm transition-colors cursor-pointer"
                 >
                   {isAr ? 'إلغاء' : 'Cancel'}
                 </button>
@@ -1806,25 +1823,25 @@ export const FundsView: React.FC<FundsViewProps> = ({
           .reduce((sum, tx) => sum + (Number(tx.amount) || 0), 0);
 
         return (
-          <div className="fixed bottom-0 left-0 right-0 md:right-[var(--sidebar-offset,14.5rem)] z-30 bg-slate-900/95 backdrop-blur-md border-t border-slate-800 shadow-lg px-3 sm:px-4 py-2 transition-all duration-200">
-            <div className="max-w-full mx-auto grid grid-cols-2 sm:grid-cols-4 gap-2 items-center text-[11px] sm:text-xs">
-              <div className="flex items-center justify-between gap-2 bg-slate-800 border border-slate-700 rounded-xl px-2.5 sm:px-3 py-1.5">
-                <span className="font-extrabold text-sky-400 truncate">
+          <div className="fixed bottom-0 left-0 right-0 md:right-[var(--sidebar-offset,14.5rem)] z-30 bg-white/95 backdrop-blur-md border-t-2 border-slate-300 shadow-lg px-3 sm:px-4 py-2 transition-all duration-200 print:hidden">
+            <div className="max-w-full mx-auto grid grid-cols-2 sm:grid-cols-4 gap-2 items-center text-xs sm:text-sm">
+              <div className="flex items-center justify-between gap-2 bg-sky-50 border border-sky-200 rounded-xl px-2.5 sm:px-3 py-1.5">
+                <span className="font-black text-black truncate">
                   {isAr ? 'إجمالي الرصيد:' : 'Total Balance:'}
                 </span>
-                <span className="font-black text-sky-300 tabular-nums dir-ltr shrink-0">
+                <span className="font-black text-blue-800 tabular-nums dir-ltr shrink-0">
                   {totalFundsBalance.toLocaleString('en-US')} {isAr ? 'د.ع' : 'IQD'}
                 </span>
               </div>
-              <div className="flex items-center justify-between gap-2 bg-slate-800 border border-slate-700 rounded-xl px-2.5 sm:px-3 py-1.5">
-                <span className="font-extrabold text-slate-300 truncate">
+              <div className="flex items-center justify-between gap-2 bg-slate-50 border border-slate-300 rounded-xl px-2.5 sm:px-3 py-1.5">
+                <span className="font-black text-black truncate">
                   {activeSubTab === 'lists'
                     ? (isAr ? 'عدد القوائم:' : 'Lists:')
                     : activeSubTab === 'history'
                     ? (isAr ? 'عدد الحركات:' : 'Txs:')
                     : (isAr ? 'عدد الصناديق:' : 'Funds:')}
                 </span>
-                <span className="font-black text-slate-100 tabular-nums shrink-0">
+                <span className="font-black text-black tabular-nums shrink-0">
                   {(activeSubTab === 'lists'
                     ? customerLists.length
                     : activeSubTab === 'history'
@@ -1833,19 +1850,19 @@ export const FundsView: React.FC<FundsViewProps> = ({
                   ).toLocaleString('en-US')}
                 </span>
               </div>
-              <div className="flex items-center justify-between gap-2 bg-slate-800 border border-slate-700 rounded-xl px-2.5 sm:px-3 py-1.5">
-                <span className="font-extrabold text-emerald-400 truncate">
+              <div className="flex items-center justify-between gap-2 bg-emerald-50 border border-emerald-200 rounded-xl px-2.5 sm:px-3 py-1.5">
+                <span className="font-black text-black truncate">
                   {isAr ? 'إجمالي الإيداعات:' : 'Total Deposits:'}
                 </span>
-                <span className="font-black text-emerald-300 tabular-nums dir-ltr shrink-0">
+                <span className="font-black text-emerald-700 tabular-nums dir-ltr shrink-0">
                   {filteredDepositsTotal.toLocaleString('en-US')} {isAr ? 'د.ع' : 'IQD'}
                 </span>
               </div>
-              <div className="flex items-center justify-between gap-2 bg-slate-800 border border-slate-700 rounded-xl px-2.5 sm:px-3 py-1.5">
-                <span className="font-extrabold text-rose-400 truncate">
+              <div className="flex items-center justify-between gap-2 bg-rose-50 border border-rose-200 rounded-xl px-2.5 sm:px-3 py-1.5">
+                <span className="font-black text-black truncate">
                   {isAr ? 'إجمالي السحوبات:' : 'Total Withdrawals:'}
                 </span>
-                <span className="font-black text-rose-300 tabular-nums dir-ltr shrink-0">
+                <span className="font-black text-rose-700 tabular-nums dir-ltr shrink-0">
                   {filteredWithdrawsTotal.toLocaleString('en-US')} {isAr ? 'د.ع' : 'IQD'}
                 </span>
               </div>

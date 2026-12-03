@@ -5,6 +5,7 @@ import { InventoryModal } from './InventoryModal';
 import { getLocalDateString } from '../lib/dateUtils';
 import { captureDeviceLocation } from '../lib/geolocationHelper';
 import { normalizeArabicText } from '../lib/searchUtils';
+import { RtlDateField } from './RtlDateField';
 
 interface ContractFormModalProps {
   isOpen: boolean;
@@ -989,20 +990,15 @@ const ContractFormModalInner: React.FC<ContractFormModalProps> = ({
                 </span>
               )}
             </label>
-            <div className="relative">
-              <Calendar className="w-3.5 h-3.5 text-slate-400 absolute right-2.5 top-1/2 -translate-y-1/2" />
-              <input
-                type="date"
-                value={startDate}
-                disabled={!isAdminOrSupervisor}
-                onChange={(e) => setStartDate(e.target.value)}
-                className={`w-full pr-8 pl-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-slate-100 text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-blue-500/20 ${
-                  !isAdminOrSupervisor
-                    ? 'bg-slate-100 dark:bg-slate-800 text-slate-500 cursor-not-allowed opacity-80'
-                    : 'bg-slate-50 dark:bg-slate-900/50'
-                }`}
-              />
-            </div>
+            <RtlDateField
+              value={startDate}
+              onChange={setStartDate}
+              disabled={!isAdminOrSupervisor}
+              isAr={isAr}
+              allowClear={false}
+              className="py-1.5"
+              title={isAr ? 'تاريخ البدء' : 'Start Date'}
+            />
           </div>
 
           {isNonAdminEdit && (

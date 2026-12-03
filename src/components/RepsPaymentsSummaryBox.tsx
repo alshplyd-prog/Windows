@@ -1,13 +1,14 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { Wallet, UserCheck, Calendar, Filter, X, ChevronLeft, ChevronDown, Receipt, FolderKanban, AlertCircle, Phone, CheckCircle2, Printer, FileSpreadsheet, Download, ExternalLink, FileText } from 'lucide-react';
 import { SalesRepresentative, PaymentRecord, InstallmentContract, CustomerList, Language } from '../types';
-import { silentIframePrint, openUniversalPdfPrintWindow, directPrintReceipt, DEFAULT_DUPLICATE_RECEIPT_WARNING } from '../lib/bluetoothPrinter';
+import { silentIframePrint, openUniversalPdfPrintWindow, directPrintReceipt, triggerA4PagePrint, DEFAULT_DUPLICATE_RECEIPT_WARNING } from '../lib/bluetoothPrinter';
 import { RepReceiptModal, RepReceiptData, directPrintRepReceipt } from './RepReceiptModal';
 import { ReceiptModal, ReceiptData } from './ReceiptModal';
 import { numberToArabicWords } from '../lib/tafqeet';
 import { getPaymentFormattedDateAndTime, getLocalDateString } from '../lib/dateUtils';
 import { getPaymentReceiptBalances } from '../lib/paymentCalculator';
 import { normalizeEntityName } from '../lib/nameHelpers';
+import { RtlDateField } from './RtlDateField';
 
 interface RepsPaymentsSummaryBoxProps {
   currentRep: SalesRepresentative | null;
@@ -33,6 +34,8 @@ export const RepsPaymentsSummaryBox: React.FC<RepsPaymentsSummaryBoxProps> = ({
   const isAr = lang === 'ar';
   const isAdmin = !currentRep || currentRep.role === 'admin';
   const isSupervisorOrAdmin = !currentRep || currentRep.role === 'admin' || currentRep.role === 'supervisor';
+  const boxRef = useRef<HTMLDivElement>(null);
+  const repDetailsRef = useRef<HTMLDivElement>(null);
 
   // Internal list selection state - defaults to 'all' so supervisors/admins see all their accessible lists immediately
   const [boxListId, setBoxListId] = useState<string>('all');
@@ -366,16 +369,33 @@ export const RepsPaymentsSummaryBox: React.FC<RepsPaymentsSummaryBoxProps> = ({
     : null;
 
   const content = (
-    <div className="bg-white dark:bg-slate-800 border-2 border-slate-200 dark:border-slate-700 rounded-2xl sm:rounded-3xl p-2 sm:p-3.5 md:p-4 shadow-2xl dir-rtl space-y-2 sm:space-y-3 h-[95vh] max-h-[95vh] flex flex-col overflow-hidden w-full max-w-full lg:max-w-7xl xl:max-w-[1600px] 2xl:max-w-[1800px] mx-auto">
-      {/* Date Range Selection Bar - Matched to dark slate-900 sidebar */}
-      <div className="bg-slate-900 text-slate-100 p-2.5 sm:p-3 rounded-2xl border border-slate-800 space-y-2 shrink-0">
+    <div ref={boxRef} className="bg-white border-2 border-slate-300 rounded-2xl sm:rounded-3xl p-2 sm:p-3.5 md:p-4 shadow-2xl dir-rtl space-y-2 sm:space-y-3 h-[95vh] max-h-[95vh] flex flex-col overflow-hidden w-full max-w-full lg:max-w-7xl xl:max-w-[1600px] 2xl:max-w-[1800px] mx-auto text-black print:h-auto print:max-h-none print:overflow-visible print:border-0 print:shadow-none">
+      {/* A4 Printable Header */}
+      <div className="hidden print:block pb-3 border-b-2 border-black text-black">
+        <div className="flex items-center justify-between">
+          <div>
+            <h1 className="text-lg font-black text-black">{isAr ? 'تقرير تحصيلات المندوبين' : 'Reps Collections Summary'}</h1>
+            <p className="text-xs font-bold text-black">
+              {boxListId === 'all' ? (isAr ? 'كل القوائم' : 'All Lists') : (visibleLists.find((l) => l.id === boxListId)?.name || '')} • {startDate || '—'} → {endDate || '—'}
+            </p>
+          </div>
+          <div className="flex items-center gap-4 text-xs font-black text-black">
+            <span>{isAr ? `المندوبون: ${activeRepStats.length}` : ''}</span>
+            <span>{isAr ? `التسديدات: ${grandPaymentsCount}` : ''}</span>
+            <span>{isAr ? `الإجمالي: ${grandTotal.toLocaleString('en-US')} د.ع` : ''}</span>
+          </div>
+        </div>
+      </div>
+
+      {/* Date Range Selection Bar - White & Crisp Black Controls */}
+      <div className="print:hidden bg-white text-black p-2.5 sm:p-3 rounded-2xl border border-slate-300 space-y-2 shrink-0">
         {/* Single Row on Mobile: List Selector + From Date + To Date (+ Close Button) */}
-        <div className="flex items-center gap-1 sm:gap-2 w-full">
+        <div className="flex items-center gap-1.5 sm:gap-2 w-full">
           {/* Customer List Selector */}
-          <div className="relative flex-1 min-w-0 bg-slate-800 border border-slate-700 rounded-lg sm:rounded-xl px-1.5 sm:px-2.5 py-1 sm:py-1.5 shadow-2xs flex items-center justify-between gap-1">
+          <div className="relative flex-1 min-w-0 bg-white border border-slate-300 rounded-xl px-2.5 py-1.5 shadow-2xs flex items-center justify-between gap-1">
             <div className="flex items-center gap-1 min-w-0 truncate">
-              <FolderKanban className="w-3 h-3 xs:w-3.5 xs:h-3.5 text-amber-400 shrink-0" />
-              <span className="text-[10px] xs:text-[11px] sm:text-xs font-black text-slate-100 truncate">
+              <FolderKanban className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+              <span className="text-xs font-black text-black truncate">
                 {boxListId === 'all'
                   ? (isAr ? 'كل القوائم' : 'All Lists')
                   : (visibleLists.find((l) => l.id === boxListId)?.name || (isAr ? 'قائمة' : 'List'))}
@@ -396,47 +416,39 @@ export const RepsPaymentsSummaryBox: React.FC<RepsPaymentsSummaryBoxProps> = ({
                 </option>
               ))}
             </select>
-            <ChevronDown className="w-3 h-3 text-slate-400 shrink-0 pointer-events-none" />
+            <ChevronDown className="w-3.5 h-3.5 text-black shrink-0 pointer-events-none" />
           </div>
 
           {/* From Date */}
-          <div className="relative flex-1 min-w-0 flex items-center gap-1 bg-slate-800 border border-slate-700 rounded-lg sm:rounded-xl px-2 py-1 shadow-2xs">
-            <span className="text-[10px] xs:text-[11px] font-black text-emerald-400 whitespace-nowrap shrink-0 flex items-center gap-0.5">
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400"></span>
-              {isAr ? 'من:' : 'From:'}
-            </span>
-            <input
-              type="date"
-              value={startDate}
-              onChange={(e) => setStartDate(e.target.value)}
-              className="bg-transparent text-slate-100 font-mono text-xs focus:outline-none cursor-pointer w-full text-left"
-              title={isAr ? 'من تاريخ' : 'From Date'}
-            />
-          </div>
+          <RtlDateField
+            value={startDate}
+            onChange={setStartDate}
+            label={isAr ? 'من:' : 'From:'}
+            iconClassName="text-emerald-700"
+            isAr={isAr}
+            className="flex-1 min-w-0"
+            title={isAr ? 'من تاريخ' : 'From Date'}
+          />
 
           {/* To Date */}
-          <div className="relative flex-1 min-w-0 flex items-center gap-1 bg-slate-800 border border-slate-700 rounded-lg sm:rounded-xl px-2 py-1 shadow-2xs">
-            <span className="text-[10px] xs:text-[11px] font-black text-teal-400 whitespace-nowrap shrink-0 flex items-center gap-0.5">
-              <span className="w-1.5 h-1.5 rounded-full bg-teal-400"></span>
-              {isAr ? 'إلى:' : 'To:'}
-            </span>
-            <input
-              type="date"
-              value={endDate}
-              onChange={(e) => setEndDate(e.target.value)}
-              className="bg-transparent text-slate-100 font-mono text-xs focus:outline-none cursor-pointer w-full text-left"
-              title={isAr ? 'إلى تاريخ' : 'To Date'}
-            />
-          </div>
+          <RtlDateField
+            value={endDate}
+            onChange={setEndDate}
+            label={isAr ? 'إلى:' : 'To:'}
+            iconClassName="text-teal-700"
+            isAr={isAr}
+            className="flex-1 min-w-0"
+            title={isAr ? 'إلى تاريخ' : 'To Date'}
+          />
 
           {onClose && (
             <button
               type="button"
               onClick={onClose}
-              className="p-1 sm:p-1.5 rounded-lg sm:rounded-xl bg-slate-800 text-slate-300 hover:text-white hover:bg-slate-700 border border-slate-700 transition-all cursor-pointer shrink-0 shadow-2xs"
+              className="p-2 rounded-xl bg-slate-100 text-black hover:bg-slate-200 border border-slate-300 transition-all cursor-pointer shrink-0 shadow-2xs"
               title={isAr ? 'إغلاق' : 'Close'}
             >
-              <X className="w-3.5 h-3.5" />
+              <X className="w-4 h-4" />
             </button>
           )}
         </div>
@@ -446,10 +458,10 @@ export const RepsPaymentsSummaryBox: React.FC<RepsPaymentsSummaryBoxProps> = ({
           <button
             type="button"
             onClick={() => setQuickPreset('today')}
-            className={`flex-1 min-w-[70px] text-center py-1 px-2 rounded-lg text-[11px] sm:text-xs font-black transition-all cursor-pointer shadow-2xs ${
+            className={`flex-1 min-w-[70px] text-center py-1.5 px-2 rounded-lg text-xs font-black transition-all cursor-pointer shadow-2xs ${
               startDate && startDate === endDate && startDate === getLocalDateString()
                 ? 'bg-teal-600 text-white'
-                : 'bg-slate-800 text-slate-200 hover:bg-slate-700 border border-slate-700'
+                : 'bg-slate-100 text-black hover:bg-slate-200 border border-slate-300'
             }`}
           >
             {isAr ? 'اليوم' : 'Today'}
@@ -457,24 +469,24 @@ export const RepsPaymentsSummaryBox: React.FC<RepsPaymentsSummaryBoxProps> = ({
           <button
             type="button"
             onClick={() => setQuickPreset('yesterday')}
-            className="flex-1 min-w-[70px] text-center py-1 px-2 rounded-lg text-[11px] sm:text-xs font-black bg-slate-800 text-slate-200 hover:bg-slate-700 border border-slate-700 transition-all cursor-pointer shadow-2xs"
+            className="flex-1 min-w-[70px] text-center py-1.5 px-2 rounded-lg text-xs font-black bg-slate-100 text-black hover:bg-slate-200 border border-slate-300 transition-all cursor-pointer shadow-2xs"
           >
             {isAr ? 'أمس' : 'Yesterday'}
           </button>
           <button
             type="button"
             onClick={() => setQuickPreset('month')}
-            className="flex-1 min-w-[80px] text-center py-1 px-2 rounded-lg text-[11px] sm:text-xs font-black bg-slate-800 text-slate-200 hover:bg-slate-700 border border-slate-700 transition-all cursor-pointer shadow-2xs"
+            className="flex-1 min-w-[80px] text-center py-1.5 px-2 rounded-lg text-xs font-black bg-slate-100 text-black hover:bg-slate-200 border border-slate-300 transition-all cursor-pointer shadow-2xs"
           >
             {isAr ? 'هذا الشهر' : 'This Month'}
           </button>
           <button
             type="button"
             onClick={() => setQuickPreset('all')}
-            className={`flex-1 min-w-[70px] text-center py-1 px-2 rounded-lg text-[11px] sm:text-xs font-black transition-all cursor-pointer shadow-2xs ${
+            className={`flex-1 min-w-[70px] text-center py-1.5 px-2 rounded-lg text-xs font-black transition-all cursor-pointer shadow-2xs ${
               !startDate && !endDate
                 ? 'bg-teal-600 text-white'
-                : 'bg-slate-800 text-slate-200 hover:bg-slate-700 border border-slate-700'
+                : 'bg-slate-100 text-black hover:bg-slate-200 border border-slate-300'
             }`}
           >
             {isAr ? 'الكل' : 'All'}
@@ -483,9 +495,9 @@ export const RepsPaymentsSummaryBox: React.FC<RepsPaymentsSummaryBoxProps> = ({
             <button
               type="button"
               onClick={() => setQuickPreset('all')}
-              className="py-1 px-2 rounded-lg text-[11px] sm:text-xs font-black text-rose-300 bg-rose-950/60 hover:bg-rose-900 border border-rose-800 cursor-pointer flex items-center justify-center gap-1 shrink-0 transition-all shadow-2xs"
+              className="py-1.5 px-2.5 rounded-lg text-xs font-black text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-300 cursor-pointer flex items-center justify-center gap-1 shrink-0 transition-all shadow-2xs"
             >
-              <X className="w-3 h-3" />
+              <X className="w-3.5 h-3.5" />
               <span>{isAr ? 'إلغاء' : 'Reset'}</span>
             </button>
           )}
@@ -494,27 +506,37 @@ export const RepsPaymentsSummaryBox: React.FC<RepsPaymentsSummaryBoxProps> = ({
             <button
               type="button"
               onClick={() => handlePrintAllRepsSummary(grandTotal, activeRepStats)}
-              className="py-1 px-2.5 rounded-lg text-[11px] sm:text-xs font-black text-teal-200 bg-teal-950/70 hover:bg-teal-600 hover:text-white border border-teal-700 cursor-pointer flex items-center justify-center gap-1.5 shrink-0 transition-all shadow-2xs mr-auto"
+              className="py-1.5 px-3 rounded-lg text-xs font-black text-black bg-teal-50 hover:bg-teal-600 hover:text-white border border-teal-400 cursor-pointer flex items-center justify-center gap-1.5 shrink-0 transition-all shadow-2xs"
               title={isAr ? 'طباعة كشف إجمالي تسديدات جميع المندوبين' : 'Print All Reps Collections Summary'}
             >
               <Printer className="w-3.5 h-3.5" />
               <span>{isAr ? 'طباعة كشف شامل' : 'Print Report'}</span>
             </button>
           )}
+
+          <button
+            type="button"
+            onClick={() => triggerA4PagePrint(boxRef.current)}
+            className="py-1.5 px-3 rounded-lg text-xs font-black text-white bg-slate-900 hover:bg-black cursor-pointer flex items-center justify-center gap-1.5 shrink-0 transition-all shadow-2xs"
+            title={isAr ? 'طباعة بحجم A4' : 'Print A4'}
+          >
+            <Printer className="w-3.5 h-3.5" />
+            <span>{isAr ? 'طباعة A4' : 'Print A4'}</span>
+          </button>
         </div>
       </div>
 
-      {/* Grid of Rep Stat Cards (كل 2 بعرض الشاشة واسعة ومريحة) */}
-      <div className="overflow-y-auto flex-1 p-0.5">
+      {/* Grid of Rep Stat Cards */}
+      <div className="overflow-y-auto flex-1 p-0.5 print:overflow-visible">
         {activeRepStats.length === 0 ? (
-          <div className="text-center py-12 px-4 bg-slate-50 dark:bg-slate-900/40 rounded-2xl border-2 border-dashed border-slate-200 dark:border-slate-700/80 space-y-2 my-2">
-            <Receipt className="w-10 h-10 mx-auto text-slate-400" />
-            <p className="text-sm font-bold text-slate-600 dark:text-slate-300">
+          <div className="text-center py-12 px-4 bg-white rounded-2xl border-2 border-dashed border-slate-300 space-y-2 my-2">
+            <Receipt className="w-10 h-10 mx-auto text-black" />
+            <p className="text-sm font-black text-black">
               {isAr
                 ? 'لا توجد تسديدات لأي مندوب في هذه الفترة المحددة'
                 : 'No payments recorded for any representative in this selected date range'}
             </p>
-            <p className="text-xs text-slate-400">
+            <p className="text-xs font-bold text-black">
               {isAr
                 ? 'جرب اختيار فترة زمنية أخرى أو إلغاء التصفية'
                 : 'Try selecting a different date range or resetting filters'}
@@ -536,18 +558,18 @@ export const RepsPaymentsSummaryBox: React.FC<RepsPaymentsSummaryBoxProps> = ({
                   onClick={() => {
                     setSelectedRepDetails(rep);
                   }}
-                  className="bg-slate-50 dark:bg-slate-900/80 p-4 sm:p-5 rounded-2xl sm:rounded-3xl border-2 border-slate-200 dark:border-slate-700/80 flex flex-col justify-between space-y-3.5 hover:border-emerald-500 dark:hover:border-emerald-500 hover:shadow-lg transition-all cursor-pointer group"
+                  className="bg-white p-4 sm:p-5 rounded-2xl sm:rounded-3xl border-2 border-slate-300 flex flex-col justify-between space-y-3.5 hover:border-black hover:shadow-lg transition-all cursor-pointer group"
                 >
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex items-center gap-3 min-w-0">
-                      <div className="w-10 h-10 sm:w-12 sm:h-12 rounded-2xl bg-teal-100 dark:bg-teal-950/80 text-teal-700 dark:text-teal-300 flex items-center justify-center font-black text-sm sm:text-base shrink-0 shadow-2xs">
+                      <div className="w-10 h-10 sm:w-12 sm:h-12 rounded-2xl bg-slate-100 border border-slate-300 text-black flex items-center justify-center font-black text-sm sm:text-base shrink-0 shadow-2xs">
                         {rep.name ? rep.name.charAt(0) : 'م'}
                       </div>
                       <div className="min-w-0 flex-1">
-                        <span className="text-sm sm:text-base font-black text-slate-900 dark:text-slate-100 break-words leading-tight block group-hover:text-emerald-600 dark:group-hover:text-emerald-400">
+                        <span className="text-sm sm:text-base font-black text-black break-words leading-tight block">
                           {rep.name}
                         </span>
-                        <span className="text-xs font-bold text-slate-500 dark:text-slate-400 break-words block mt-0.5">
+                        <span className="text-xs font-bold text-black break-words block mt-0.5">
                           {rep.role === 'admin'
                             ? (isAr ? 'مدير التطبيق' : 'Admin')
                             : rep.role === 'supervisor'
@@ -564,33 +586,33 @@ export const RepsPaymentsSummaryBox: React.FC<RepsPaymentsSummaryBoxProps> = ({
                           e.stopPropagation();
                           handlePrintRepReceipt(rep, totalCollected, paymentsCount, repPayments);
                         }}
-                        className="px-2.5 py-1.5 rounded-xl bg-blue-50 hover:bg-blue-600 hover:text-white dark:bg-blue-950/80 dark:hover:bg-blue-600 text-blue-700 dark:text-blue-300 border border-blue-300 dark:border-blue-800 transition-all cursor-pointer shadow-2xs flex items-center gap-1.5 text-xs font-black active:scale-95"
+                        className="print:hidden px-2.5 py-1.5 rounded-xl bg-blue-50 hover:bg-blue-600 hover:text-white text-black border border-blue-300 transition-all cursor-pointer shadow-2xs flex items-center gap-1.5 text-xs font-black active:scale-95"
                         title={isAr ? 'طباعة وصل كشف تحصيلات المندوب' : 'Print Collections Receipt'}
                       >
                         <Printer className="w-3.5 h-3.5" />
-                        <span className="text-[11px] font-black">{isAr ? 'طباعة وصل' : 'Print'}</span>
+                        <span className="text-xs font-black">{isAr ? 'طباعة وصل' : 'Print'}</span>
                       </button>
 
-                      <span className="text-xs sm:text-sm font-extrabold px-2.5 py-1 rounded-xl bg-blue-50 dark:bg-blue-950 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800 shrink-0">
+                      <span className="text-xs sm:text-sm font-black px-2.5 py-1 rounded-xl bg-slate-100 text-black border border-slate-300 shrink-0">
                         {paymentsCount} {isAr ? 'تسديد' : 'payments'}
                       </span>
                     </div>
                   </div>
 
                   {/* Total Collected Amount */}
-                  <div className="bg-emerald-500/10 dark:bg-emerald-950/40 px-4 py-2.5 rounded-2xl border border-emerald-200/80 dark:border-emerald-900/60 flex items-center justify-between">
-                    <span className="text-xs sm:text-sm font-black text-slate-700 dark:text-slate-300">
+                  <div className="bg-slate-50 px-4 py-2.5 rounded-2xl border border-slate-300 flex items-center justify-between">
+                    <span className="text-xs sm:text-sm font-black text-black">
                       {isAr ? 'إجمالي التحصيلات:' : 'Total Collected:'}
                     </span>
-                    <span className="text-sm sm:text-base font-black text-emerald-800 dark:text-emerald-300 dir-ltr">
+                    <span className="text-sm sm:text-base font-black text-black dir-ltr">
                       {totalCollected.toLocaleString('en-US')} {isAr ? 'د.ع' : 'IQD'}
                     </span>
                   </div>
 
                   {/* Footer action link */}
-                  <div className="text-xs text-emerald-700 dark:text-emerald-400 font-extrabold flex items-center justify-between pt-1.5 border-t border-slate-200/60 dark:border-slate-800">
+                  <div className="text-xs text-black font-black flex items-center justify-between pt-1.5 border-t border-slate-200">
                     <span className="break-words max-w-[220px] leading-tight truncate">{repListsNames}</span>
-                    <span className="flex items-center gap-1 shrink-0 group-hover:translate-x-[-3px] transition-transform font-black">
+                    <span className="print:hidden flex items-center gap-1 shrink-0 group-hover:translate-x-[-3px] transition-transform font-black">
                       {isAr ? 'عرض سجل التسديدات' : 'View Payments Log'}
                       <ChevronLeft className="w-4 h-4" />
                     </span>
@@ -603,36 +625,36 @@ export const RepsPaymentsSummaryBox: React.FC<RepsPaymentsSummaryBoxProps> = ({
       </div>
 
       {/* Pinned Bottom Totals Bar for All Reps */}
-      <div className="px-3 py-2 bg-slate-50 dark:bg-slate-900/90 border-t border-slate-200 dark:border-slate-700 rounded-b-2xl grid grid-cols-2 sm:grid-cols-4 gap-2 items-center text-[11px] sm:text-xs shrink-0">
-        <div className="flex items-center justify-between gap-2 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-2.5 py-1.5">
-          <span className="font-extrabold text-slate-500 dark:text-slate-400 truncate">
+      <div className="px-3 py-2 bg-white border-t-2 border-slate-300 rounded-b-2xl grid grid-cols-2 sm:grid-cols-4 gap-2 items-center text-xs shrink-0">
+        <div className="flex items-center justify-between gap-2 bg-slate-50 border border-slate-300 rounded-xl px-2.5 py-1.5">
+          <span className="font-black text-black truncate">
             {isAr ? 'عدد المندوبين:' : 'Reps:'}
           </span>
-          <span className="font-black text-slate-900 dark:text-slate-100 tabular-nums shrink-0">
+          <span className="font-black text-black tabular-nums shrink-0">
             {activeRepStats.length.toLocaleString('en-US')}
           </span>
         </div>
-        <div className="flex items-center justify-between gap-2 bg-blue-50/70 dark:bg-blue-950/30 border border-blue-200/80 dark:border-blue-800/70 rounded-xl px-2.5 py-1.5">
-          <span className="font-extrabold text-blue-700 dark:text-blue-400 truncate">
+        <div className="flex items-center justify-between gap-2 bg-slate-50 border border-slate-300 rounded-xl px-2.5 py-1.5">
+          <span className="font-black text-black truncate">
             {isAr ? 'عدد التسديدات:' : 'Payments:'}
           </span>
-          <span className="font-black text-blue-700 dark:text-blue-300 tabular-nums shrink-0">
+          <span className="font-black text-black tabular-nums shrink-0">
             {grandPaymentsCount.toLocaleString('en-US')}
           </span>
         </div>
-        <div className="flex items-center justify-between gap-2 bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200/80 dark:border-emerald-800/70 rounded-xl px-2.5 py-1.5">
-          <span className="font-extrabold text-emerald-700 dark:text-emerald-400 truncate">
+        <div className="flex items-center justify-between gap-2 bg-slate-50 border border-slate-300 rounded-xl px-2.5 py-1.5">
+          <span className="font-black text-black truncate">
             {isAr ? 'إجمالي التحصيلات:' : 'Total Collected:'}
           </span>
-          <span className="font-black text-emerald-700 dark:text-emerald-300 tabular-nums dir-ltr shrink-0">
+          <span className="font-black text-black tabular-nums dir-ltr shrink-0">
             {grandTotal.toLocaleString('en-US')} {isAr ? 'د.ع' : 'IQD'}
           </span>
         </div>
-        <div className="flex items-center justify-between gap-2 bg-rose-50/70 dark:bg-rose-950/30 border border-rose-200/80 dark:border-rose-800/70 rounded-xl px-2.5 py-1.5">
-          <span className="font-extrabold text-rose-700 dark:text-rose-400 truncate">
+        <div className="flex items-center justify-between gap-2 bg-slate-50 border border-slate-300 rounded-xl px-2.5 py-1.5">
+          <span className="font-black text-black truncate">
             {isAr ? 'إجمالي المتبقي:' : 'Total Debt:'}
           </span>
-          <span className="font-black text-rose-700 dark:text-rose-300 tabular-nums dir-ltr shrink-0">
+          <span className="font-black text-black tabular-nums dir-ltr shrink-0">
             {grandTotalDebt.toLocaleString('en-US')} {isAr ? 'د.ع' : 'IQD'}
           </span>
         </div>
@@ -641,15 +663,28 @@ export const RepsPaymentsSummaryBox: React.FC<RepsPaymentsSummaryBoxProps> = ({
   );
 
   const repDetailsModalContent = selectedRepDetails && activeRepStat ? (
-    <div className="fixed inset-0 z-50 bg-slate-950/75 backdrop-blur-xs flex items-center justify-center p-1 sm:p-3 dir-rtl">
-      <div className="bg-white dark:bg-slate-800 rounded-2xl sm:rounded-3xl w-full max-w-[99vw] lg:max-w-4xl h-[96vh] max-h-[96vh] flex flex-col shadow-2xl border border-slate-200 dark:border-slate-700 overflow-hidden animate-in fade-in zoom-in-95 duration-150">
-        {/* Modal Header - Matched to dark slate-900 sidebar */}
-        <div className="px-3.5 py-2.5 border-b border-slate-800 bg-slate-900 text-slate-100 flex items-center justify-between gap-2 shrink-0">
+    <div className="fixed inset-0 z-50 bg-slate-950/75 backdrop-blur-xs flex items-center justify-center p-1 sm:p-3 dir-rtl print:static print:bg-white print:p-0">
+      <div ref={repDetailsRef} className="bg-white rounded-2xl sm:rounded-3xl w-full max-w-[99vw] lg:max-w-4xl h-[96vh] max-h-[96vh] flex flex-col shadow-2xl border border-slate-300 overflow-hidden animate-in fade-in zoom-in-95 duration-150 text-black print:h-auto print:max-h-none print:overflow-visible print:border-0 print:shadow-none">
+        {/* A4 Print Header for Rep Details */}
+        <div className="hidden print:block px-4 py-3 border-b-2 border-black text-black">
+          <div className="flex items-center justify-between">
+            <div>
+              <h1 className="text-lg font-black text-black">{isAr ? `تفاصيل تسديدات المندوب: ${selectedRepDetails.name}` : `Rep Payments: ${selectedRepDetails.name}`}</h1>
+              <p className="text-xs font-bold text-black">{startDate || '—'} → {endDate || '—'}</p>
+            </div>
+            <div className="text-xs font-black text-black">
+              {isAr ? `الإجمالي: ${activeRepStat.totalCollected.toLocaleString('en-US')} د.ع (${activeRepStat.paymentsCount} تسديد)` : ''}
+            </div>
+          </div>
+        </div>
+
+        {/* Modal Header - Pure White & Black */}
+        <div className="print:hidden px-3.5 py-2.5 border-b border-slate-300 bg-white text-black flex items-center justify-between gap-2 shrink-0">
           <div className="flex items-center gap-2 min-w-0">
-            <div className="p-1.5 rounded-lg bg-slate-800 border border-slate-700 text-teal-400 shrink-0">
+            <div className="p-1.5 rounded-lg bg-slate-100 border border-slate-300 text-teal-700 shrink-0">
               <Receipt className="w-4 h-4" />
             </div>
-            <h3 className="text-xs sm:text-sm font-black text-slate-100 truncate">
+            <h3 className="text-sm font-black text-black truncate">
               {isAr ? `صندوق المندوب: ${selectedRepDetails.name}` : `Rep Box: ${selectedRepDetails.name}`}
             </h3>
           </div>
@@ -658,7 +693,7 @@ export const RepsPaymentsSummaryBox: React.FC<RepsPaymentsSummaryBoxProps> = ({
             <button
               type="button"
               onClick={() => handlePrintRepReceipt(activeRepStat.rep, activeRepStat.totalCollected, activeRepStat.paymentsCount, activeRepStat.repPayments)}
-              className="px-2.5 py-1.5 rounded-lg bg-teal-600 hover:bg-teal-700 text-white text-[11px] sm:text-xs font-black inline-flex items-center gap-1.5 shadow-2xs transition-all cursor-pointer active:scale-95"
+              className="px-2.5 py-1.5 rounded-lg bg-teal-600 hover:bg-teal-700 text-white text-xs font-black inline-flex items-center gap-1.5 shadow-2xs transition-all cursor-pointer active:scale-95"
               title={isAr ? 'طباعة وصل تسديدات المندوب' : 'Print Collections Receipt'}
             >
               <Printer className="w-3.5 h-3.5" />
@@ -667,50 +702,52 @@ export const RepsPaymentsSummaryBox: React.FC<RepsPaymentsSummaryBoxProps> = ({
 
             <button
               type="button"
+              onClick={() => triggerA4PagePrint(repDetailsRef.current)}
+              className="px-2.5 py-1.5 rounded-lg bg-slate-900 hover:bg-black text-white text-xs font-black inline-flex items-center gap-1.5 shadow-2xs transition-all cursor-pointer"
+              title={isAr ? 'طباعة بحجم A4' : 'Print A4'}
+            >
+              <Printer className="w-3.5 h-3.5" />
+              <span>{isAr ? 'طباعة A4' : 'Print A4'}</span>
+            </button>
+
+            <button
+              type="button"
               onClick={() => setSelectedRepDetails(null)}
-              className="p-1.5 rounded-lg text-slate-300 hover:text-white bg-slate-800 hover:bg-slate-700 border border-slate-700 transition-all cursor-pointer shadow-2xs"
+              className="p-1.5 rounded-lg text-black bg-slate-100 hover:bg-slate-200 border border-slate-300 transition-all cursor-pointer shadow-2xs"
             >
               <X className="w-4 h-4" />
             </button>
           </div>
         </div>
 
-        {/* Date Filter Bar - Matched to dark slate-900 sidebar */}
-        <div className="p-2 sm:p-2.5 bg-slate-900 text-slate-100 border-b border-slate-800 space-y-1.5 shrink-0">
+        {/* Date Filter Bar - White & Crisp Black */}
+        <div className="print:hidden p-2 sm:p-2.5 bg-white text-black border-b border-slate-300 space-y-1.5 shrink-0">
           <div className="grid grid-cols-2 gap-2 items-center">
             {/* من تاريخ */}
-            <div className="relative flex items-center gap-1 bg-slate-800 border border-slate-700 rounded-lg px-2 py-1 shadow-2xs min-w-0">
-              <span className="text-[10px] sm:text-xs font-black text-emerald-400 whitespace-nowrap shrink-0 flex items-center gap-1">
-                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400"></span>
-                {isAr ? 'من:' : 'From:'}
-              </span>
-              <input
-                type="date"
-                value={startDate}
-                onChange={(e) => setStartDate(e.target.value)}
-                className="bg-transparent text-slate-100 font-mono text-xs focus:outline-none cursor-pointer w-full text-left"
-                title={isAr ? 'من تاريخ' : 'From Date'}
-              />
-            </div>
+            <RtlDateField
+              value={startDate}
+              onChange={setStartDate}
+              label={isAr ? 'من:' : 'From:'}
+              iconClassName="text-emerald-700"
+              isAr={isAr}
+              className="rounded-lg"
+              title={isAr ? 'من تاريخ' : 'From Date'}
+            />
 
             {/* إلى تاريخ */}
-            <div className="relative flex items-center gap-1 bg-slate-800 border border-slate-700 rounded-lg px-2 py-1 shadow-2xs min-w-0">
-              <span className="text-[10px] sm:text-xs font-black text-teal-400 whitespace-nowrap shrink-0 flex items-center gap-1">
-                <span className="w-1.5 h-1.5 rounded-full bg-teal-400"></span>
-                {isAr ? 'إلى:' : 'To:'}
-              </span>
-              <input
-                type="date"
-                value={endDate}
-                onChange={(e) => setEndDate(e.target.value)}
-                className="bg-transparent text-slate-100 font-mono text-xs focus:outline-none cursor-pointer w-full text-left"
-                title={isAr ? 'إلى تاريخ' : 'To Date'}
-              />
-            </div>
+            <RtlDateField
+              value={endDate}
+              onChange={setEndDate}
+              label={isAr ? 'إلى:' : 'To:'}
+              iconClassName="text-teal-700"
+              isAr={isAr}
+              className="rounded-lg"
+              title={isAr ? 'إلى تاريخ' : 'To Date'}
+            />
           </div>
 
           {/* أزرار الفترات السريعة */}
-          <div className="flex items-center gap-1 overflow-x-auto no-scrollbar">
+          <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
             <button
               type="button"
               onClick={() => {
@@ -718,10 +755,10 @@ export const RepsPaymentsSummaryBox: React.FC<RepsPaymentsSummaryBoxProps> = ({
                 setStartDate(today);
                 setEndDate(today);
               }}
-              className={`flex-1 min-w-[65px] text-center py-1 px-2 rounded-lg text-[11px] sm:text-xs font-black transition-all cursor-pointer shadow-2xs ${
+              className={`flex-1 min-w-[65px] text-center py-1.5 px-2 rounded-lg text-xs font-black transition-all cursor-pointer shadow-2xs ${
                 startDate && startDate === endDate && startDate === getLocalDateString()
                   ? 'bg-teal-600 text-white'
-                  : 'bg-slate-800 text-slate-200 hover:bg-slate-700 border border-slate-700'
+                  : 'bg-slate-100 text-black hover:bg-slate-200 border border-slate-300'
               }`}
             >
               {isAr ? 'اليوم' : 'Today'}
@@ -735,7 +772,7 @@ export const RepsPaymentsSummaryBox: React.FC<RepsPaymentsSummaryBoxProps> = ({
                 setStartDate(yStr);
                 setEndDate(yStr);
               }}
-              className="flex-1 min-w-[65px] text-center py-1 px-2 rounded-lg text-[11px] sm:text-xs font-black bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 transition-all cursor-pointer shadow-2xs"
+              className="flex-1 min-w-[65px] text-center py-1.5 px-2 rounded-lg text-xs font-black bg-slate-100 text-black hover:bg-slate-200 border border-slate-300 transition-all cursor-pointer shadow-2xs"
             >
               {isAr ? 'أمس' : 'Yesterday'}
             </button>
@@ -747,7 +784,7 @@ export const RepsPaymentsSummaryBox: React.FC<RepsPaymentsSummaryBoxProps> = ({
                 setStartDate(getLocalDateString(firstDay));
                 setEndDate(getLocalDateString(now));
               }}
-              className="flex-1 min-w-[75px] text-center py-1 px-2 rounded-lg text-[11px] sm:text-xs font-black bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 transition-all cursor-pointer shadow-2xs"
+              className="flex-1 min-w-[75px] text-center py-1.5 px-2 rounded-lg text-xs font-black bg-slate-100 text-black hover:bg-slate-200 border border-slate-300 transition-all cursor-pointer shadow-2xs"
             >
               {isAr ? 'هذا الشهر' : 'Month'}
             </button>
@@ -757,10 +794,10 @@ export const RepsPaymentsSummaryBox: React.FC<RepsPaymentsSummaryBoxProps> = ({
                 setStartDate('');
                 setEndDate('');
               }}
-              className={`flex-1 min-w-[65px] text-center py-1 px-2 rounded-lg text-[11px] sm:text-xs font-black transition-all cursor-pointer shadow-2xs ${
+              className={`flex-1 min-w-[65px] text-center py-1.5 px-2 rounded-lg text-xs font-black transition-all cursor-pointer shadow-2xs ${
                 !startDate && !endDate
                   ? 'bg-emerald-600 text-white'
-                  : 'bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700'
+                  : 'bg-slate-100 text-black hover:bg-slate-200 border border-slate-300'
               }`}
             >
               {isAr ? 'الكل' : 'All'}
@@ -769,10 +806,10 @@ export const RepsPaymentsSummaryBox: React.FC<RepsPaymentsSummaryBoxProps> = ({
         </div>
 
         {/* Modal Content Body - Expanded Scrollable List */}
-        <div className="p-2 sm:p-3 overflow-y-auto space-y-2 flex-1">
+        <div className="p-2.5 sm:p-3 overflow-y-auto space-y-2 flex-1 bg-white print:overflow-visible">
           {activeRepStat.repPayments.length === 0 ? (
-            <div className="text-center py-12 text-slate-400 font-bold text-xs space-y-2 bg-slate-50 dark:bg-slate-900/40 rounded-xl border border-dashed border-slate-200 dark:border-slate-700 my-2">
-              <Receipt className="w-8 h-8 mx-auto text-slate-300 dark:text-slate-600" />
+            <div className="text-center py-12 text-black font-bold text-sm space-y-2 bg-white rounded-xl border border-dashed border-slate-300 my-2">
+              <Receipt className="w-8 h-8 mx-auto text-black" />
               <p>{isAr ? 'لا توجد تسديدات مسجلة للمندوب في هذه الفترة' : 'No payments found for this period'}</p>
             </div>
           ) : (
@@ -782,16 +819,16 @@ export const RepsPaymentsSummaryBox: React.FC<RepsPaymentsSummaryBoxProps> = ({
               return (
                 <div
                   key={p.id}
-                  className="bg-slate-50 dark:bg-slate-900/60 p-2.5 rounded-xl border border-slate-200 dark:border-slate-700 hover:border-emerald-400 transition-colors"
+                  className="bg-white p-3 rounded-xl border border-slate-300 hover:border-black transition-colors"
                 >
                   <div className="flex items-center justify-between text-xs sm:text-sm font-black">
-                    <span className="text-slate-900 dark:text-slate-100 truncate">{p.customerName}</span>
-                    <span className="text-emerald-700 dark:text-emerald-300 dir-ltr font-black shrink-0">
+                    <span className="text-black truncate">{p.customerName}</span>
+                    <span className="text-black dir-ltr font-black shrink-0">
                       {p.amountPaid.toLocaleString('en-US')} {isAr ? 'د.ع' : 'IQD'}
                     </span>
                   </div>
                   {cleanNote && (
-                    <div className="text-[10px] sm:text-[11px] text-slate-500 dark:text-slate-400 font-bold truncate mt-0.5">
+                    <div className="text-xs text-black font-bold truncate mt-1">
                       {cleanNote}
                     </div>
                   )}
@@ -802,17 +839,17 @@ export const RepsPaymentsSummaryBox: React.FC<RepsPaymentsSummaryBoxProps> = ({
         </div>
 
         {/* Pinned Bottom Totals Bar & Close */}
-        <div className="px-3.5 py-2.5 bg-slate-50 dark:bg-slate-900/95 border-t border-slate-200 dark:border-slate-700 flex flex-wrap items-center justify-between gap-2 shrink-0">
+        <div className="px-3.5 py-2.5 bg-white border-t border-slate-300 flex flex-wrap items-center justify-between gap-2 shrink-0">
           <div className="flex items-center gap-2 flex-wrap text-xs">
-            <div className="flex items-center gap-1.5 bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800 rounded-xl px-3 py-1.5">
-              <span className="font-bold text-emerald-800 dark:text-emerald-400">
+            <div className="flex items-center gap-1.5 bg-slate-100 border border-slate-300 rounded-xl px-3 py-1.5">
+              <span className="font-black text-black">
                 {isAr ? 'إجمالي المبالغ المستلمة:' : 'Total Received:'}
               </span>
-              <span className="font-black text-emerald-800 dark:text-emerald-300 dir-ltr tabular-nums">
+              <span className="font-black text-black dir-ltr tabular-nums">
                 {activeRepStat.totalCollected.toLocaleString('en-US')} {isAr ? 'د.ع' : 'IQD'}
               </span>
             </div>
-            <span className="text-[11px] px-2.5 py-1.5 rounded-xl bg-emerald-600 text-white font-black shadow-2xs">
+            <span className="text-xs px-2.5 py-1.5 rounded-xl bg-emerald-600 text-white font-black shadow-2xs">
               {activeRepStat.paymentsCount} {isAr ? 'تسديد' : 'payments'}
             </span>
           </div>
@@ -820,7 +857,7 @@ export const RepsPaymentsSummaryBox: React.FC<RepsPaymentsSummaryBoxProps> = ({
           <button
             type="button"
             onClick={() => setSelectedRepDetails(null)}
-            className="px-4 py-1.5 rounded-xl bg-slate-200 dark:bg-slate-700 text-slate-800 dark:text-slate-200 text-xs font-black hover:bg-slate-300 dark:hover:bg-slate-600 transition-colors cursor-pointer shadow-2xs"
+            className="print:hidden px-4 py-1.5 rounded-xl bg-slate-200 text-black text-xs font-black hover:bg-slate-300 transition-colors cursor-pointer shadow-2xs"
           >
             {isAr ? 'إغلاق' : 'Close'}
           </button>

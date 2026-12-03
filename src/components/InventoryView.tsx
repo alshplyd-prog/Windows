@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Package, Plus, Search, Edit3, Trash2, AlertCircle, CheckCircle, Boxes, X, Printer } from 'lucide-react';
 import { InventoryItem, Language, SalesRepresentative } from '../types';
 import { ActionMenu } from './ActionMenu';
+import { triggerA4PagePrint } from '../lib/bluetoothPrinter';
 
 interface InventoryViewProps {
   items: InventoryItem[];
@@ -111,18 +112,34 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
   };
 
   return (
-    <div className="space-y-4 dir-rtl pb-20 text-slate-900">
+    <div className="space-y-4 dir-rtl pb-20 text-black print:pb-0">
+      {/* A4 Printable Header */}
+      <div className="hidden print:block pb-3 mb-2 border-b-2 border-black text-black">
+        <div className="flex items-center justify-between">
+          <div>
+            <h1 className="text-lg font-black text-black">{isAr ? 'جرد المخزن والمواد المتوفرة' : 'Inventory & Stock Report'}</h1>
+            <p className="text-xs font-bold text-black">{new Date().toLocaleDateString('en-CA')}</p>
+          </div>
+          <div className="flex items-center gap-4 text-xs font-black text-black">
+            <span>{isAr ? `عدد المواد: ${filteredItems.length}` : ''}</span>
+            <span>{isAr ? `إجمالي الكمية: ${totalStockQty}` : ''}</span>
+            <span>{isAr ? `إجمالي الشراء: ${totalPurchaseValue.toLocaleString('en-US')} د.ع` : ''}</span>
+            <span>{isAr ? `إجمالي البيع: ${totalSaleValue.toLocaleString('en-US')} د.ع` : ''}</span>
+          </div>
+        </div>
+      </div>
+
       {/* Compact Action Strip */}
-      <div className="bg-white text-slate-900 rounded-2xl px-4 py-2.5 border border-slate-200 shadow-sm flex flex-wrap items-center justify-between gap-3">
+      <div className="print:hidden bg-white text-black rounded-2xl px-4 py-2.5 border border-slate-300 shadow-sm flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2.5">
-          <div className="p-2 rounded-xl bg-slate-100 border border-slate-200 text-teal-600">
+          <div className="p-2 rounded-xl bg-slate-100 border border-slate-300 text-teal-700">
             <Boxes className="w-5 h-5" />
           </div>
           <div>
-            <h2 className="text-sm font-black text-slate-900">
+            <h2 className="text-sm font-black text-black">
               {isAr ? 'المخزن والمواد المتوفرة' : 'Inventory & Products'}
             </h2>
-            <p className="text-[11px] text-slate-500 font-medium">
+            <p className="text-xs text-black font-bold">
               {isAr ? `إجمالي المواد: ${filteredItems.length} مادة` : `Total items: ${filteredItems.length}`}
             </p>
           </div>
@@ -131,15 +148,15 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
         <div className="flex items-center gap-2">
           <button
             type="button"
-            onClick={() => window.print()}
-            className="px-3.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-900 border border-slate-300 text-xs font-bold shadow-xs inline-flex items-center gap-1.5 cursor-pointer"
+            onClick={() => triggerA4PagePrint()}
+            className="px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-black text-white text-xs font-black shadow-xs inline-flex items-center gap-1.5 cursor-pointer"
           >
             <Printer className="w-3.5 h-3.5" />
-            <span>{isAr ? 'طباعة' : 'Print'}</span>
+            <span>{isAr ? 'طباعة A4' : 'Print A4'}</span>
           </button>
           <button
             onClick={() => handleOpenAddModal()}
-            className="px-3.5 py-1.5 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-bold shadow-xs flex items-center gap-1 transition-all active:scale-95 whitespace-nowrap cursor-pointer shrink-0"
+            className="px-3.5 py-2 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-black shadow-xs flex items-center gap-1 transition-all active:scale-95 whitespace-nowrap cursor-pointer shrink-0"
           >
             <Plus className="w-3.5 h-3.5" />
             <span>{isAr ? 'إضافة مادة' : 'Add Item'}</span>
@@ -149,26 +166,26 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
 
       {/* Items Table Format */}
       {filteredItems.length === 0 ? (
-        <div className="text-center py-12 bg-white rounded-2xl border border-slate-200 p-8 shadow-sm">
-          <Package className="w-12 h-12 text-slate-400 mx-auto mb-3" />
-          <h3 className="text-base font-bold text-slate-800">
+        <div className="text-center py-12 bg-white rounded-2xl border border-slate-300 p-8 shadow-sm">
+          <Package className="w-12 h-12 text-black mx-auto mb-3" />
+          <h3 className="text-base font-black text-black">
             {isAr ? 'لا توجد مواد في المخزن' : 'No items in stock'}
           </h3>
-          <p className="text-xs text-slate-500 mt-1 mb-4">
+          <p className="text-xs font-bold text-black mt-1 mb-4">
             {isAr ? 'اضغط على زر إضافة مادة لإضافة منتج جديد للمخزن' : 'Click add new item to register inventory'}
           </p>
           <button
             onClick={() => handleOpenAddModal()}
-            className="px-4 py-2 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-bold cursor-pointer"
+            className="print:hidden px-4 py-2 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-black cursor-pointer"
           >
             {isAr ? 'إضافة مادة للمخزن' : 'Add Item'}
           </button>
         </div>
       ) : (
-        <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
-          <div className="overflow-x-auto">
-            <table className="w-full text-right text-xs">
-              <thead className="bg-slate-200 text-slate-900 font-black border-b border-slate-300">
+        <div className="bg-white rounded-2xl border border-slate-300 shadow-sm overflow-hidden print:rounded-none print:shadow-none">
+          <div className="overflow-x-auto print:overflow-visible">
+            <table className="w-full text-right text-xs sm:text-sm">
+              <thead className="bg-slate-200 text-black font-black border-b border-slate-300">
                 <tr>
                   <th className="p-3">{isAr ? 'اسم المادة' : 'Item Name'}</th>
                   <th className="p-3">{isAr ? 'سعر البيع (د.ع)' : 'Sale Price'}</th>
@@ -176,10 +193,10 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                   <th className="p-3">{isAr ? 'قسط المادة (د.ع)' : 'Daily Rate'}</th>
                   <th className="p-3">{isAr ? 'الكمية المتوفرة' : 'Stock'}</th>
                   <th className="p-3">{isAr ? 'تاريخ الإضافة' : 'Date Added'}</th>
-                  <th className="p-3 text-center">{isAr ? 'الإجراءات' : 'Actions'}</th>
+                  <th className="print:hidden p-3 text-center">{isAr ? 'الإجراءات' : 'Actions'}</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100 font-semibold text-slate-900">
+              <tbody className="divide-y divide-slate-200 font-bold text-black bg-white">
                 {filteredItems.map((item) => {
                   const isOutOfStock = item.quantity === 0;
                   const isLowStock = item.quantity <= 2;
@@ -188,53 +205,53 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                   return (
                     <tr
                       key={item.id}
-                      className="hover:bg-slate-800/60 transition-colors"
+                      className="bg-white hover:bg-slate-100 transition-colors"
                     >
-                      <td className="p-3 font-extrabold text-slate-100">
+                      <td className="p-3 font-black text-black text-sm">
                         {item.name}
                       </td>
 
-                      <td className="p-3 text-teal-600 dark:text-teal-400 font-black dir-ltr text-right">
+                      <td className="p-3 text-black font-black dir-ltr text-right">
                         {formatMoney(item.price)}
                       </td>
 
-                      <td className="p-3 text-amber-600 dark:text-amber-400 font-black dir-ltr text-right">
+                      <td className="p-3 text-black font-black dir-ltr text-right">
                         {item.purchasePrice ? formatMoney(item.purchasePrice) : '-'}
                       </td>
 
-                      <td className="p-3 text-blue-600 dark:text-blue-400 font-black dir-ltr text-right">
+                      <td className="p-3 text-black font-black dir-ltr text-right">
                         {item.dailyInstallment ? formatMoney(item.dailyInstallment) : '-'}
                       </td>
 
                       <td className="p-3">
                         <span
-                          className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-xl font-bold text-[11px] ${
+                          className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-xl font-black text-xs ${
                             isOutOfStock
-                              ? 'bg-rose-50 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300 border border-rose-200'
+                              ? 'bg-rose-50 text-black border border-rose-300'
                               : isLowStock
-                              ? 'bg-amber-50 text-amber-700 dark:bg-amber-950/60 dark:text-amber-300 border border-amber-200'
-                              : 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300 border border-emerald-200'
+                              ? 'bg-amber-50 text-black border border-amber-300'
+                              : 'bg-emerald-50 text-black border border-emerald-300'
                           }`}
                         >
                           {isOutOfStock ? (
                             <>
-                              <AlertCircle className="w-3 h-3" />
+                              <AlertCircle className="w-3.5 h-3.5" />
                               {isAr ? 'نفذت الكمية' : 'Out of Stock'}
                             </>
                           ) : (
                             <>
-                              <CheckCircle className="w-3 h-3" />
+                              <CheckCircle className="w-3.5 h-3.5" />
                               {item.quantity} {isAr ? 'قطع' : 'pcs'}
                             </>
                           )}
                         </span>
                       </td>
 
-                      <td className="p-3 text-slate-500 dark:text-slate-400 text-xs dir-ltr text-right font-medium">
+                      <td className="p-3 text-black text-xs sm:text-sm dir-ltr text-right font-bold">
                         {dateFormatted}
                       </td>
 
-                      <td className="p-3 text-center">
+                      <td className="print:hidden p-3 text-center">
                         <ActionMenu
                           isAr={isAr}
                           onEdit={canEdit ? () => handleOpenAddModal(item) : undefined}
@@ -252,17 +269,17 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
 
       {/* Add / Edit Inventory Modal */}
       {isAddModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm animate-in fade-in">
-          <div className="bg-white dark:bg-slate-800 rounded-3xl w-full max-w-md p-6 shadow-2xl border border-slate-200 dark:border-slate-700 space-y-4">
-            <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-700 pb-3">
-              <h3 className="font-bold text-slate-900 dark:text-slate-100 text-base">
+        <div className="print:hidden fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm animate-in fade-in">
+          <div className="bg-white rounded-3xl w-full max-w-md p-6 shadow-2xl border border-slate-300 space-y-4 text-black">
+            <div className="flex items-center justify-between border-b border-slate-200 pb-3">
+              <h3 className="font-black text-black text-base">
                 {editingItem
                   ? isAr ? 'تعديل تفاصيل المادة' : 'Edit Inventory Item'
                   : isAr ? 'إضافة مادة جديدة للمخزن' : 'Add Item to Inventory'}
               </h3>
               <button
                 onClick={() => setIsAddModalOpen(false)}
-                className="p-1 rounded-lg text-slate-400 hover:text-slate-600"
+                className="p-1 rounded-lg text-black hover:bg-slate-100 cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
@@ -357,7 +374,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
       )}
 
       {/* Pinned Bottom Inventory Totals Bar */}
-      <div className="fixed bottom-0 left-0 right-0 md:right-[var(--sidebar-offset,14.5rem)] z-30 bg-slate-900/95 backdrop-blur-md border-t border-slate-800 shadow-lg px-3 sm:px-4 py-2 transition-all duration-200">
+      <div className="print:hidden fixed bottom-0 left-0 right-0 md:right-[var(--sidebar-offset,14.5rem)] z-30 bg-slate-900/95 backdrop-blur-md border-t border-slate-800 shadow-lg px-3 sm:px-4 py-2 transition-all duration-200">
         <div className="max-w-full mx-auto grid grid-cols-2 sm:grid-cols-4 gap-2 items-center text-[11px] sm:text-xs">
           <div className="flex items-center justify-between gap-2 bg-slate-800 border border-slate-700 rounded-xl px-2.5 sm:px-3 py-1.5">
             <span className="font-extrabold text-slate-300 truncate">

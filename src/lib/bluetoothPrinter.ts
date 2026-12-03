@@ -1445,10 +1445,73 @@ export function processPrintQueue() {
  * On Android, sends PDF directly to RawBT for thermal printers without Arabic font support.
  * On Web/Desktop, uses silent iframe printing directly.
  */
-export function openUniversalPdfPrintWindow(contentHtml: string, isThermal: boolean = false, title: string = 'وصل تسديد', receiptData?: ThermalReceiptData) {
-  // Silent direct printing via offscreen 58mm iframe (never displays any modal/preview on screen)
+export type A4Orientation = 'portrait' | 'landscape';
+
+export interface A4PrintRequest {
+  kind: 'page' | 'html';
+  targetEl?: HTMLElement | null;
+  htmlContent?: string;
+  title?: string;
+  defaultOrientation?: A4Orientation;
+}
+
+type A4PrintRequestListener = (req: A4PrintRequest) => void;
+const a4PrintListeners = new Set<A4PrintRequestListener>();
+
+export function subscribeA4PrintRequest(listener: A4PrintRequestListener): () => void {
+  a4PrintListeners.add(listener);
+  return () => {
+    a4PrintListeners.delete(listener);
+  };
+}
+
+export function executeA4HtmlPrint(
+  contentHtml: string,
+  title: string = 'تقرير A4',
+  orientation: A4Orientation = 'portrait'
+) {
+  let finalHtml = contentHtml;
+  const targetSize = `size: A4 ${orientation};`;
+  if (/([;{]\s*)size\s*:\s*[^;}\n]+;?/i.test(finalHtml)) {
+    finalHtml = finalHtml.replace(/([;{]\s*)size\s*:\s*[^;}\n]+;?/gi, `$1${targetSize}`);
+  }
+  silentA4IframePrint(finalHtml, title, orientation === 'landscape');
+}
+
+export function openUniversalPdfPrintWindow(
+  contentHtml: string,
+  isThermal: boolean = false,
+  title: string = 'وصل تسديد',
+  receiptData?: ThermalReceiptData,
+  forcedOrientation?: A4Orientation
+) {
   try {
-    silentIframePrint(contentHtml, title);
+    if (isThermal) {
+      silentIframePrint(contentHtml, title);
+    } else {
+      const defaultOrientation: A4Orientation = /size:\s*(?:A4\s+)?landscape/i.test(contentHtml)
+        ? 'landscape'
+        : 'portrait';
+
+      if (forcedOrientation) {
+        executeA4HtmlPrint(contentHtml, title, forcedOrientation);
+        return;
+      }
+
+      if (a4PrintListeners.size > 0) {
+        a4PrintListeners.forEach((listener) =>
+          listener({
+            kind: 'html',
+            htmlContent: contentHtml,
+            title,
+            defaultOrientation,
+          })
+        );
+        return;
+      }
+
+      executeA4HtmlPrint(contentHtml, title, defaultOrientation);
+    }
   } catch (err) {
     console.error('Error in openUniversalPdfPrintWindow silent print:', err);
     try {
@@ -3020,6 +3083,179 @@ export function silentIframePrint(htmlContent: string, title: string = 'وصل �
     try { window.print(); return true; } catch (e) {}
   }
   return false;
+}
+
+/**
+ * Triggers A4 background printing using a hidden full-width iframe so A4 statements & reports
+ * never shrink to 58mm thermal width.
+ */
+export function silentA4IframePrint(htmlContent: string, title: string = 'تقرير A4', landscape: boolean = false) {
+  try {
+    const frameId = '__silent_a4_print_iframe__';
+    const oldFrame = document.getElementById(frameId);
+    if (oldFrame && oldFrame.parentNode) {
+      oldFrame.parentNode.removeChild(oldFrame);
+    }
+
+    const iframe = document.createElement('iframe');
+    iframe.id = frameId;
+    iframe.style.position = 'fixed';
+    iframe.style.left = '-9999px';
+    iframe.style.top = '-9999px';
+    iframe.style.width = landscape ? '1123px' : '794px';
+    iframe.style.height = landscape ? '794px' : '1123px';
+    iframe.style.border = '0';
+    iframe.style.opacity = '0';
+    iframe.style.pointerEvents = 'none';
+    iframe.style.zIndex = '-9999';
+    document.body.appendChild(iframe);
+
+    const isFullDocument = /<!doctype\s+html|<html[\s>]/i.test(htmlContent);
+    const finalHtml = isFullDocument
+      ? htmlContent
+      : `<!DOCTYPE html>
+<html dir="rtl" lang="ar">
+<head>
+  <meta charset="utf-8">
+  <title>${title}</title>
+  <style>
+    @page {
+      size: A4 ${landscape ? 'landscape' : 'portrait'};
+      margin: 10mm;
+    }
+    body {
+      margin: 0;
+      padding: 0;
+      background: #ffffff;
+      color: #000000;
+      font-family: system-ui, -apple-system, 'Segoe UI', Roboto, 'Noto Sans Arabic', Tahoma, sans-serif;
+      font-size: 12pt;
+      direction: rtl;
+      text-align: right;
+    }
+    table { width: 100%; border-collapse: collapse; }
+    th, td { border: 1px solid #000000; padding: 6px; color: #000000; }
+    th { background: #f1f5f9; font-weight: 900; }
+  </style>
+</head>
+<body>${htmlContent}</body>
+</html>`;
+
+    const doc = iframe.contentWindow?.document || iframe.contentDocument;
+    if (doc) {
+      doc.open();
+      doc.write(finalHtml);
+      doc.close();
+
+      setTimeout(() => {
+        try {
+          if (iframe.contentWindow) {
+            iframe.contentWindow.focus();
+            iframe.contentWindow.print();
+          } else {
+            window.print();
+          }
+        } catch (printErr) {
+          console.warn('A4 iframe print exception, falling back to window.print():', printErr);
+          try { window.print(); } catch (e) {}
+        }
+      }, 300);
+      return true;
+    }
+  } catch (err) {
+    console.warn('silentA4IframePrint fallback notice:', err);
+    try { window.print(); return true; } catch (e) {}
+  }
+  return false;
+}
+
+/**
+ * Executes native A4 printing with the selected orientation ('portrait' | 'landscape').
+ */
+export function executeA4PagePrint(
+  targetEl?: HTMLElement | null,
+  orientation: A4Orientation = 'portrait'
+) {
+  const styleId = '__a4_page_orientation_style__';
+  const cleanup = () => {
+    try {
+      document.body.removeAttribute('data-print-scope');
+      document.body.removeAttribute('data-print-orientation');
+      document.querySelectorAll('.a4-print-active').forEach((el) => el.classList.remove('a4-print-active'));
+      document.querySelectorAll('.a4-print-ancestor').forEach((el) => el.classList.remove('a4-print-ancestor'));
+      const existingStyle = document.getElementById(styleId);
+      if (existingStyle && existingStyle.parentNode) {
+        existingStyle.parentNode.removeChild(existingStyle);
+      }
+    } catch (e) {}
+  };
+
+  cleanup();
+
+  try {
+    const styleEl = document.createElement('style');
+    styleEl.id = styleId;
+    styleEl.textContent = `@media print { @page { size: A4 ${orientation}; margin: 8mm; } }`;
+    document.head.appendChild(styleEl);
+    document.body.setAttribute('data-print-orientation', orientation);
+  } catch (e) {}
+
+  if (targetEl) {
+    try {
+      document.body.setAttribute('data-print-scope', 'target');
+      targetEl.classList.add('a4-print-active');
+      let parent = targetEl.parentElement;
+      while (parent && parent !== document.body && parent !== document.documentElement) {
+        parent.classList.add('a4-print-ancestor');
+        parent = parent.parentElement;
+      }
+    } catch (e) {
+      cleanup();
+    }
+  }
+
+  let cleaned = false;
+  const onAfterPrint = () => {
+    if (cleaned) return;
+    cleaned = true;
+    window.removeEventListener('afterprint', onAfterPrint);
+    cleanup();
+  };
+
+  window.addEventListener('afterprint', onAfterPrint);
+  setTimeout(() => {
+    try {
+      window.print();
+    } finally {
+      setTimeout(onAfterPrint, 1500);
+    }
+  }, 60);
+}
+
+/**
+ * Opens the Portrait / Landscape A4 orientation chooser (or prints immediately if orientation is specified).
+ */
+export function triggerA4PagePrint(
+  targetEl?: HTMLElement | null,
+  forcedOrientation?: A4Orientation
+) {
+  if (forcedOrientation) {
+    executeA4PagePrint(targetEl, forcedOrientation);
+    return;
+  }
+
+  if (a4PrintListeners.size > 0) {
+    a4PrintListeners.forEach((listener) =>
+      listener({
+        kind: 'page',
+        targetEl,
+        defaultOrientation: 'portrait',
+      })
+    );
+    return;
+  }
+
+  executeA4PagePrint(targetEl, 'portrait');
 }
 
 /**

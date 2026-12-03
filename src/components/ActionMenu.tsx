@@ -59,7 +59,7 @@ export const ActionMenu: React.FC<ActionMenuProps> = ({
           e.stopPropagation();
           setIsOpen((prev) => !prev);
         }}
-        className="p-1.5 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-100 transition-colors focus:outline-none"
+        className="h-8 w-8 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-black transition-colors focus:outline-none inline-flex items-center justify-center shrink-0 cursor-pointer"
         title={isAr ? 'خيارات الإجراءات' : 'Actions Menu'}
       >
         <MoreVertical className="w-4 h-4" />
@@ -69,7 +69,7 @@ export const ActionMenu: React.FC<ActionMenuProps> = ({
         <div
           className={`absolute top-full mt-1 ${
             align === 'right' ? 'right-0' : 'left-0'
-          } z-50 min-w-[140px] bg-white dark:bg-slate-800 rounded-2xl shadow-xl border border-slate-200 dark:border-slate-700 p-1.5 animate-in fade-in zoom-in-95 duration-100 space-y-1`}
+          } z-50 min-w-[150px] bg-white rounded-2xl shadow-xl border border-slate-300 p-1.5 animate-in fade-in zoom-in-95 duration-100 space-y-1`}
         >
           {extraActions.map((item, idx) => (
             <button
@@ -80,10 +80,10 @@ export const ActionMenu: React.FC<ActionMenuProps> = ({
                 setIsOpen(false);
                 item.onClick(e);
               }}
-              className={`w-full flex items-center gap-2 px-3 py-2 text-xs font-bold rounded-xl transition-colors ${
+              className={`w-full flex items-center gap-2 px-3 py-2 text-xs font-extrabold rounded-xl transition-colors cursor-pointer ${
                 item.danger
-                  ? 'text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40'
-                  : 'text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700/60'
+                  ? 'text-rose-700 hover:bg-rose-50'
+                  : 'text-black hover:bg-slate-100'
               }`}
             >
               {item.icon}
@@ -99,7 +99,7 @@ export const ActionMenu: React.FC<ActionMenuProps> = ({
                 setIsOpen(false);
                 onEdit(e);
               }}
-              className="w-full flex items-center gap-2 px-3 py-2 text-xs font-bold rounded-xl text-blue-600 dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-950/40 transition-colors"
+              className="w-full flex items-center gap-2 px-3 py-2 text-xs font-extrabold rounded-xl text-blue-700 hover:bg-blue-50 transition-colors cursor-pointer"
             >
               <Edit2 className="w-3.5 h-3.5" />
               <span>{defaultEditLabel}</span>
@@ -114,7 +114,7 @@ export const ActionMenu: React.FC<ActionMenuProps> = ({
                 setIsOpen(false);
                 onDelete(e);
               }}
-              className="w-full flex items-center gap-2 px-3 py-2 text-xs font-bold rounded-xl text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition-colors"
+              className="w-full flex items-center gap-2 px-3 py-2 text-xs font-extrabold rounded-xl text-rose-700 hover:bg-rose-50 transition-colors cursor-pointer"
             >
               <Trash2 className="w-3.5 h-3.5" />
               <span>{defaultDeleteLabel}</span>

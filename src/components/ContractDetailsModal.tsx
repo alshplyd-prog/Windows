@@ -33,6 +33,7 @@ import { normalizeEntityName } from '../lib/nameHelpers';
 import { getPaymentReceiptBalances } from '../lib/paymentCalculator';
 import { updateCustomerLocation } from '../lib/postgresClient';
 import { captureDeviceLocation } from '../lib/geolocationHelper';
+import { RtlDateField } from './RtlDateField';
 
 const formatIraqiPhoneForWhatsApp = (phone?: string): string => {
   if (!phone) return '';
@@ -966,14 +967,16 @@ _الكرار للموبايل والتقسيط_`.trim();
 
                   {/* Date Input */}
                   <div>
-                    <label className="block text-xs font-black text-slate-700 dark:text-slate-200 mb-1">
+                    <label className="block text-xs font-black text-black mb-1">
                       {isAr ? 'تاريخ الدفعة' : 'Payment Date'}
                     </label>
-                    <input
-                      type="date"
+                    <RtlDateField
                       value={editDate}
-                      onChange={(e) => setEditDate(e.target.value)}
-                      className="w-full px-3.5 py-2 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 text-xs font-semibold focus:ring-2 focus:ring-amber-500 focus:outline-none"
+                      onChange={setEditDate}
+                      isAr={isAr}
+                      allowClear={false}
+                      className="py-2 px-3.5"
+                      title={isAr ? 'تاريخ الدفعة' : 'Payment Date'}
                     />
                   </div>
 
