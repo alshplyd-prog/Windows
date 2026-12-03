@@ -5927,11 +5927,11 @@ export default function App() {
                       {totalPaid.toLocaleString('en-US')} {isAr ? 'د.ع' : 'IQD'}
                     </span>
                   </div>
-                  <div className="flex items-center justify-between gap-2 bg-slate-800 border border-rose-800/70 rounded-xl px-2.5 sm:px-3 py-1.5">
-                    <span className="font-extrabold text-rose-400 truncate">
+                  <div className="flex items-center justify-between gap-2 bg-slate-800 border border-slate-700 rounded-xl px-2.5 sm:px-3 py-1.5">
+                    <span className="font-extrabold text-slate-300 truncate">
                       {isAr ? 'المتبقي للتحصيل:' : 'Remaining:'}
                     </span>
-                    <span className="font-black text-rose-300 tabular-nums dir-ltr shrink-0">
+                    <span className="font-black text-white tabular-nums dir-ltr shrink-0">
                       {totalRemaining.toLocaleString('en-US')} {isAr ? 'د.ع' : 'IQD'}
                     </span>
                   </div>
