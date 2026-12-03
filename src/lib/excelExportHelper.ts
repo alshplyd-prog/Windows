@@ -131,20 +131,7 @@ export async function exportToExcelFile({
       }
     }
 
-    // 5. Clipboard Fallback
-    try {
-      const tsvContent = sheets
-        .map((s) => [`--- ${s.sheetName} ---`, s.headers.join('\t'), ...s.rows.map((r) => r.join('\t'))].join('\n'))
-        .join('\n\n');
-      if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(tsvContent);
-        return { success: true, method: 'clipboard_copy' };
-      }
-    } catch (clipErr) {
-      console.warn('Clipboard writeText unavailable or permission denied, using Blob URL fallback:', clipErr);
-    }
-
-    // 6. Blob URL fallback (For desktop web or iframe where clipboard permission is restricted)
+    // 5. Blob URL download (Prioritized for desktop web and Electron apps to download real .xlsx file)
     try {
       const url = URL.createObjectURL(blob);
       const link = document.createElement('a');
@@ -163,6 +150,19 @@ export async function exportToExcelFile({
       return { success: true, method: 'blob_download' };
     } catch (blobErr) {
       console.warn('Blob URL fallback failed:', blobErr);
+    }
+
+    // 6. Clipboard Fallback (if blob download is restricted)
+    try {
+      const tsvContent = sheets
+        .map((s) => [`--- ${s.sheetName} ---`, s.headers.join('\t'), ...s.rows.map((r) => r.join('\t'))].join('\n'))
+        .join('\n\n');
+      if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(tsvContent);
+        return { success: true, method: 'clipboard_copy' };
+      }
+    } catch (clipErr) {
+      console.warn('Clipboard writeText unavailable or permission denied:', clipErr);
     }
 
     return { success: false, method: 'none', error: 'جميع طرق التصدير والمشاركة غير مدعومة على هذا المتصفح' };
