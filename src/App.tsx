@@ -253,18 +253,12 @@ export default function App() {
     return ADMIN_DASHBOARD_REP;
   });
 
-  // Unlock directly into Application Control Dashboard unless explicitly locked by the user
-  const [isPinUnlocked, setIsPinUnlocked] = useState<boolean>(() => {
-    try {
-      const persistentState = localStorage.getItem('sami_app_pin_unlocked');
-      if (persistentState === 'false') {
-        return false;
-      }
-      return true;
-    } catch (e) {
-      return true;
-    }
-  });
+  // Always require PIN authentication whenever the app is opened/reloaded
+  const [isPinUnlocked, setIsPinUnlocked] = useState<boolean>(false);
+  const isPinUnlockedRef = useRef<boolean>(isPinUnlocked);
+  useEffect(() => {
+    isPinUnlockedRef.current = isPinUnlocked;
+  }, [isPinUnlocked]);
 
   const [showSplash, setShowSplash] = useState<boolean>(() => {
     try {
@@ -1278,7 +1272,9 @@ export default function App() {
               localStorage.removeItem(REP_STORAGE_KEY);
               localStorage.removeItem('sami_app_switched_rep');
             } catch (e) {}
-            showToast(isAr ? 'تم حذف أو إلغاء تفعيل حساب المندوب من قبل الإدارة' : 'Account was deactivated or deleted');
+            if (isPinUnlockedRef.current) {
+              showToast(isAr ? 'تم حذف أو إلغاء تفعيل حساب المندوب من قبل الإدارة' : 'Account was deactivated or deleted');
+            }
             return null;
           }
 
@@ -1328,11 +1324,13 @@ export default function App() {
             try {
               updateLocalCacheItem('reps', match);
             } catch (e) {}
-            showToast(
-              isAr
-                ? `تم تغيير الرمز السري لحساب (${match.name}) من قبل الإدارة. يرجى تسجيل الدخول بالرمز الجديد`
-                : 'Security PIN was updated. Please log in with the new PIN'
-            );
+            if (isPinUnlockedRef.current) {
+              showToast(
+                isAr
+                  ? `تم تغيير الرمز السري لحساب (${match.name}) من قبل الإدارة. يرجى تسجيل الدخول بالرمز الجديد`
+                  : 'Security PIN was updated. Please log in with the new PIN'
+              );
+            }
             return null;
           }
 

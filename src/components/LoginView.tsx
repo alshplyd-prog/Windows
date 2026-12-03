@@ -1,10 +1,10 @@
-import React, { useState } from 'react';
-import { UserCheck, Shield, KeyRound, ArrowRight, UserPlus, Sparkles, Building2, Lock, Delete, X, User, Server, Globe, RefreshCw, CheckCircle2, AlertCircle } from 'lucide-react';
+import React, { useState, useEffect, useRef } from 'react';
+import { UserCheck, Shield, KeyRound, ArrowRight, Sparkles, Lock, X, User, Eye, EyeOff } from 'lucide-react';
 import { SalesRepresentative, Language } from '../types';
 import { DEFAULT_REPS } from '../data/initialContracts';
 import { normalizePin, isPinMatching } from '../lib/pinUtils';
-import { fetchWithFallback, getCustomServerUrl, setCustomServerUrl, checkServerHealth } from '../lib/apiConfig';
-import { getLocalCache, reconcileAllLocalWithDatabase } from '../lib/postgresClient';
+import { fetchWithFallback } from '../lib/apiConfig';
+import { getLocalCache } from '../lib/postgresClient';
 
 interface LoginViewProps {
   onLogin: (rep: SalesRepresentative) => void;
@@ -14,10 +14,19 @@ interface LoginViewProps {
   onRefreshReps?: () => void;
 }
 
-export const LoginView: React.FC<LoginViewProps> = ({ onLogin, reps, lang, onViewSplash, onRefreshReps }) => {
+const findAdminRep = (list: SalesRepresentative[]): SalesRepresentative | null => {
+  if (!list || list.length === 0) return DEFAULT_REPS[0] || null;
+  return (
+    list.find(
+      (r) => r.role === 'admin' || r.id === 'rep-1' || (r.name && r.name.includes('ضياء'))
+    ) || list[0]
+  );
+};
+
+export const LoginView: React.FC<LoginViewProps> = ({ onLogin, reps, lang, onViewSplash }) => {
   const isAr = lang === 'ar';
   const activeRepsList = React.useMemo(() => {
-    let list = reps && Array.isArray(reps) && reps.length > 0 ? [...reps] : [...DEFAULT_REPS];
+    const list = reps && Array.isArray(reps) && reps.length > 0 ? [...reps] : [...DEFAULT_REPS];
     return list.sort((a, b) => {
       if (a.id === 'rep-1' || a.role === 'admin') return -1;
       if (b.id === 'rep-1' || b.role === 'admin') return 1;
@@ -25,21 +34,125 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLogin, reps, lang, onVie
     });
   }, [reps]);
 
-  const [loginMode, setLoginMode] = useState<'list' | 'direct'>('list');
-  
-  // Selected account for PIN popup modal
-  const [pinModalRep, setPinModalRep] = useState<SalesRepresentative | null>(null);
+  // Default directly to the Admin account PIN prompt on every app launch
+  const [pinModalRep, setPinModalRep] = useState<SalesRepresentative | null>(() =>
+    findAdminRep(activeRepsList)
+  );
   const [pinCode, setPinCode] = useState('');
+  const [showPin, setShowPin] = useState(false);
   const [error, setError] = useState('');
+  const pinInputRef = useRef<HTMLInputElement>(null);
 
-  // Direct login state
-  const [inputName, setInputName] = useState('');
-  const [directPin, setDirectPin] = useState('');
+  const handlePinSubmitRef = useRef<() => void>(() => {});
 
-  // Open PIN Modal for chosen rep account
+  const focusPinInput = React.useCallback(() => {
+    try {
+      window.focus();
+    } catch {}
+    const el = pinInputRef.current;
+    if (el) {
+      try {
+        if (document.activeElement !== el) {
+          el.focus({ preventScroll: true });
+        }
+      } catch {
+        el.focus();
+      }
+    }
+  }, []);
+
+  // Keep selected account synced with latest rep details from PostgreSQL
+  useEffect(() => {
+    setPinModalRep((prev) => {
+      if (!prev) return null;
+      const updated = activeRepsList.find(
+        (r) => r.id === prev.id || (r.name && prev.name && r.name.trim() === prev.name.trim())
+      );
+      return updated || prev;
+    });
+  }, [activeRepsList]);
+
+  // Focus the PIN input immediately on mount, on window focus, and after paint
+  useEffect(() => {
+    if (!pinModalRep) return;
+
+    focusPinInput();
+    const rafId = window.requestAnimationFrame(focusPinInput);
+    const t1 = window.setTimeout(focusPinInput, 50);
+    const t2 = window.setTimeout(focusPinInput, 180);
+    const t3 = window.setTimeout(focusPinInput, 450);
+
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        focusPinInput();
+      }
+    };
+
+    window.addEventListener('focus', focusPinInput);
+    window.addEventListener('pageshow', focusPinInput);
+    document.addEventListener('visibilitychange', handleVisibility);
+
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      window.clearTimeout(t1);
+      window.clearTimeout(t2);
+      window.clearTimeout(t3);
+      window.removeEventListener('focus', focusPinInput);
+      window.removeEventListener('pageshow', focusPinInput);
+      document.removeEventListener('visibilitychange', handleVisibility);
+    };
+  }, [pinModalRep?.id, focusPinInput]);
+
+  // Keyboard shortcuts & instant typing capture even if browser/window focus hadn't settled on the input yet
+  useEffect(() => {
+    if (!pinModalRep) return;
+
+    const handleWindowKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setPinModalRep(null);
+        setError('');
+        return;
+      }
+
+      // If input already has focus, let native input & form submit handle everything cleanly
+      if (document.activeElement === pinInputRef.current) {
+        return;
+      }
+
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        focusPinInput();
+        handlePinSubmitRef.current();
+        return;
+      }
+
+      if (e.key === 'Backspace') {
+        e.preventDefault();
+        setError('');
+        setPinCode((prev) => prev.slice(0, -1));
+        focusPinInput();
+        return;
+      }
+
+      if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        e.preventDefault();
+        setError('');
+        const normalizedChar = e.key
+          .replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)))
+          .replace(/[۰-۹]/g, (d) => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(d)));
+        setPinCode((prev) => (prev.length < 16 ? prev + normalizedChar : prev));
+        focusPinInput();
+      }
+    };
+
+    window.addEventListener('keydown', handleWindowKeyDown);
+    return () => window.removeEventListener('keydown', handleWindowKeyDown);
+  }, [pinModalRep, focusPinInput]);
+
   const handleSelectRep = (rep: SalesRepresentative) => {
     setPinModalRep(rep);
     setPinCode('');
+    setShowPin(false);
     setError('');
   };
 
@@ -75,7 +188,6 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLogin, reps, lang, onVie
     return false;
   };
 
-  // Submit PIN for Modal
   const handlePinSubmit = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
     setError('');
@@ -85,6 +197,7 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLogin, reps, lang, onVie
     const normalizedEnteredPin = normalizePin(pinCode);
     if (!normalizedEnteredPin) {
       setError(isAr ? 'يرجى إدخال الرمز السري الخاص بالحساب' : 'Please enter PIN code');
+      pinInputRef.current?.focus();
       return;
     }
 
@@ -111,7 +224,7 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLogin, reps, lang, onVie
       }
     } catch (cacheErr) {}
 
-    // 3. Fallback: Quick live verification with remote PostgreSQL server via fetchWithFallback (works on APK & Web)
+    // 3. Fallback: Quick live verification with remote PostgreSQL server via fetchWithFallback
     try {
       const res = await fetchWithFallback('/api/reps', undefined, 12000);
       if (res && res.ok) {
@@ -131,135 +244,20 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLogin, reps, lang, onVie
     }
 
     setError(isAr ? `رمز الأمان غير صحيح لحساب (${pinModalRep.name})!` : 'Incorrect PIN code!');
+    pinInputRef.current?.focus();
+    pinInputRef.current?.select();
   };
 
-  // Handle Keypad button press
-  const handleKeypadPress = (val: string) => {
-    setError('');
-    if (val === 'back') {
-      setPinCode((prev) => prev.slice(0, -1));
-    } else if (val === 'clear') {
-      setPinCode('');
-    } else {
-      if (pinCode.length < 8) {
-        setPinCode((prev) => prev + normalizePin(val));
-      }
-    }
+  handlePinSubmitRef.current = () => {
+    void handlePinSubmit();
   };
 
-  // Listen to keyboard input for PIN modal (supports both English and Arabic numerals)
-  React.useEffect(() => {
-    if (!pinModalRep) return;
-
-    const handleKeyDown = (e: KeyboardEvent) => {
-      let digit: string | null = null;
-      if (e.key >= '0' && e.key <= '9') {
-        digit = e.key;
-      } else if ('٠١٢٣٤٥٦٧٨٩'.includes(e.key)) {
-        digit = String('٠١٢٣٤٥٦٧٨٩'.indexOf(e.key));
-      } else if ('۰۱۲۳۴۵۶۷۸۹'.includes(e.key)) {
-        digit = String('۰۱۲۳۴۵۶۷۸۹'.indexOf(e.key));
-      }
-
-      if (digit !== null) {
-        setError('');
-        setPinCode((prev) => (prev.length < 8 ? prev + digit : prev));
-      } else if (e.key === 'Backspace') {
-        setError('');
-        setPinCode((prev) => prev.slice(0, -1));
-      } else if (e.key === 'Escape') {
-        setPinModalRep(null);
-        setError('');
-      } else if (e.key === 'Enter') {
-        handlePinSubmit();
-      }
-    };
-
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [pinModalRep, pinCode, reps]);
-
-  // Handle Direct Login Submit
-  const handleDirectLogin = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handlePinInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     setError('');
-
-    const trimmedName = inputName.trim();
-    const normalizedEnteredPin = normalizePin(directPin);
-
-    if (!trimmedName) {
-      setError(isAr ? 'يرجى كتابة الاسم' : 'Please enter name');
-      return;
-    }
-
-    if (!normalizedEnteredPin) {
-      setError(isAr ? 'يرجى كتابة الرمز السري' : 'Please enter PIN code');
-      return;
-    }
-
-    // Check if account exists in current activeRepsList or reps
-    const matched =
-      reps.find(
-        (r) =>
-          r.name.toLowerCase() === trimmedName.toLowerCase() ||
-          r.name.toLowerCase().includes(trimmedName.toLowerCase())
-      ) ||
-      activeRepsList.find(
-        (r) =>
-          r.name.toLowerCase() === trimmedName.toLowerCase() ||
-          r.name.toLowerCase().includes(trimmedName.toLowerCase())
-      );
-
-    if (matched) {
-      if (isRepPinValid(normalizedEnteredPin, matched)) {
-        onLogin({ ...matched, code: normalizedEnteredPin });
-        return;
-      }
-
-      // Check local cache
-      try {
-        const cachedReps = getLocalCache<SalesRepresentative>('reps');
-        const cachedMatch = cachedReps.find(
-          (r) =>
-            r.id === matched.id ||
-            r.name.toLowerCase() === trimmedName.toLowerCase() ||
-            r.name.toLowerCase().includes(trimmedName.toLowerCase())
-        );
-        if (cachedMatch && isRepPinValid(normalizedEnteredPin, cachedMatch)) {
-          onLogin({ ...cachedMatch, code: normalizedEnteredPin });
-          return;
-        }
-      } catch (e) {}
-
-      // Live verification with server before rejecting (works on APK via fetchWithFallback)
-      try {
-        const res = await fetchWithFallback('/api/reps', undefined, 12000);
-        if (res && res.ok) {
-          const freshReps: SalesRepresentative[] = await res.json();
-          if (Array.isArray(freshReps)) {
-            const freshMatch = freshReps.find(
-              (r) =>
-                r.id === matched.id ||
-                (r.name && r.name.toLowerCase() === matched.name.toLowerCase())
-            );
-            if (freshMatch && isRepPinValid(normalizedEnteredPin, freshMatch)) {
-              onLogin({ ...freshMatch, code: normalizedEnteredPin });
-              return;
-            }
-          }
-        }
-      } catch (e) {
-        // network issue
-      }
-
-      setError(isAr ? `رمز الأمان غير صحيح لحساب (${matched.name})` : 'Incorrect PIN code');
-    } else {
-      setError(
-        isAr
-          ? 'هذا الحساب غير مسجل! إضافة الحسابات الجديدة تتم فقط من قبل المدير من داخل التطبيق.'
-          : 'Account not found! New accounts can only be created by the Manager inside the app.'
-      );
-    }
+    const normalizedDigits = e.target.value
+      .replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)))
+      .replace(/[۰-۹]/g, (d) => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(d)));
+    setPinCode(normalizedDigits);
   };
 
   return (
@@ -307,7 +305,7 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLogin, reps, lang, onVie
           </p>
         </div>
 
-        {/* Main Card */}
+        {/* Main Account Switcher Card */}
         <div className="bg-slate-800/90 border border-slate-700/80 rounded-3xl p-6 md:p-8 shadow-2xl backdrop-blur-xl">
           <div className="space-y-4">
             <div className="flex items-center justify-between mb-1">
@@ -348,9 +346,7 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLogin, reps, lang, onVie
                             : 'bg-blue-500/20 text-blue-400 border-blue-500/30'
                         }`}
                       >
-                        {rep.role === 'admin' ? (
-                          <Shield className="w-5 h-5" />
-                        ) : rep.role === 'supervisor' ? (
+                        {rep.role === 'admin' || rep.role === 'supervisor' ? (
                           <Shield className="w-5 h-5" />
                         ) : (
                           <User className="w-5 h-5" />
@@ -416,35 +412,44 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLogin, reps, lang, onVie
         </p>
       </div>
 
-      {/* Dedicated PIN Code Popup Modal Window (نافذة الرمز السري) */}
+      {/* Dedicated PIN Code Popup Modal Window (Direct Laptop Keyboard Input — Auto-Focused) */}
       {pinModalRep && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-2 xs:p-4 bg-slate-950/80 backdrop-blur-md animate-in fade-in duration-200">
-          <div className="bg-slate-900 border border-slate-700/90 rounded-2xl xs:rounded-3xl w-full max-w-sm shadow-2xl overflow-y-auto max-h-[96vh] p-3.5 xs:p-5 sm:p-6 relative dir-rtl">
+        <div
+          onPointerDown={(e) => {
+            const target = e.target as HTMLElement | null;
+            if (target && !target.closest('button') && target !== pinInputRef.current) {
+              window.requestAnimationFrame(focusPinInput);
+            }
+          }}
+          className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-950/85 backdrop-blur-md"
+        >
+          <div className="bg-slate-900 border border-slate-700/90 rounded-3xl w-full max-w-sm shadow-2xl p-5 sm:p-6 relative dir-rtl">
             <button
               type="button"
               onClick={() => {
                 setPinModalRep(null);
                 setError('');
               }}
-              className="absolute top-3 left-3 p-1.5 xs:p-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-400 hover:text-white transition-colors cursor-pointer"
+              title={isAr ? 'تغيير الحساب' : 'Change Account'}
+              className="absolute top-3.5 left-3.5 p-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-400 hover:text-white transition-colors cursor-pointer"
             >
-              <X className="w-4 h-4 xs:w-5 xs:h-5" />
+              <X className="w-4 h-4 sm:w-5 sm:h-5" />
             </button>
 
             {/* Account Info Header */}
-            <div className="text-center mb-3 xs:mb-5 mt-1">
+            <div className="text-center mb-5 mt-1">
               {pinModalRep.avatarUrl ? (
-                <div className="inline-block relative mb-2 xs:mb-3">
+                <div className="inline-block relative mb-3">
                   <img
                     src={pinModalRep.avatarUrl}
                     alt={pinModalRep.name}
                     referrerPolicy="no-referrer"
-                    className="w-16 h-16 xs:w-20 xs:h-20 rounded-3xl object-cover border-4 border-amber-500/60 shadow-xl"
+                    className="w-20 h-20 rounded-3xl object-cover border-4 border-amber-500/60 shadow-xl"
                   />
                 </div>
               ) : (
                 <div
-                  className={`inline-flex p-2.5 xs:p-3 sm:p-3.5 rounded-xl xs:rounded-2xl mb-2 xs:mb-3 border ${
+                  className={`inline-flex p-3.5 rounded-2xl mb-3 border ${
                     pinModalRep.role === 'admin'
                       ? 'bg-amber-500/20 text-amber-400 border-amber-500/30'
                       : pinModalRep.role === 'supervisor'
@@ -452,94 +457,88 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLogin, reps, lang, onVie
                       : 'bg-blue-500/20 text-blue-400 border-blue-500/30'
                   }`}
                 >
-                  {pinModalRep.role === 'admin' ? (
-                    <Shield className="w-6 h-6 xs:w-7 xs:h-7 sm:w-8 sm:h-8" />
-                  ) : pinModalRep.role === 'supervisor' ? (
-                    <Shield className="w-6 h-6 xs:w-7 xs:h-7 sm:w-8 sm:h-8" />
+                  {pinModalRep.role === 'admin' || pinModalRep.role === 'supervisor' ? (
+                    <Shield className="w-8 h-8" />
                   ) : (
-                    <UserCheck className="w-6 h-6 xs:w-7 xs:h-7 sm:w-8 sm:h-8" />
+                    <UserCheck className="w-8 h-8" />
                   )}
                 </div>
               )}
-              <h3 className="text-base xs:text-lg font-black text-white">{pinModalRep.name}</h3>
-              <p className="text-[11px] xs:text-xs text-amber-400 font-bold mt-0.5 flex items-center justify-center gap-1">
-                <Lock className="w-3 h-3 xs:w-3.5 xs:h-3.5" />
-                <span>{isAr ? 'أدخل الرمز السري للدخول:' : 'Enter PIN Code to unlock:'}</span>
+              <div className="flex items-center justify-center gap-2">
+                <h3 className="text-lg font-black text-white">{pinModalRep.name}</h3>
+                {pinModalRep.role === 'admin' && (
+                  <span className="text-[10px] px-2 py-0.5 rounded-md font-black bg-amber-500/20 text-amber-300 border border-amber-500/30">
+                    {isAr ? 'المدير' : 'Admin'}
+                  </span>
+                )}
+              </div>
+              <p className="text-xs text-amber-400 font-bold mt-1 flex items-center justify-center gap-1.5">
+                <Lock className="w-3.5 h-3.5" />
+                <span>{isAr ? 'أدخل الرمز السري مباشرة من الكيبورد:' : 'Type PIN from keyboard to unlock:'}</span>
               </p>
             </div>
 
-            {/* PIN Dots / Display */}
-            <form onSubmit={handlePinSubmit} className="space-y-2.5 xs:space-y-4">
+            {/* Direct Keyboard PIN Input */}
+            <form onSubmit={handlePinSubmit} className="space-y-4">
               <div className="relative">
                 <input
-                  type="password"
-                  readOnly
-                  inputMode="none"
-                  maxLength={10}
+                  ref={(el) => {
+                    pinInputRef.current = el;
+                    if (el && document.activeElement !== el) {
+                      try {
+                        el.focus({ preventScroll: true });
+                      } catch {
+                        el.focus();
+                      }
+                    }
+                  }}
+                  type={showPin ? 'text' : 'password'}
+                  autoFocus
+                  autoComplete="current-password"
+                  maxLength={16}
                   value={pinCode}
+                  onChange={handlePinInputChange}
                   placeholder="••••"
-                  className="w-full py-2 xs:py-3 sm:py-3.5 px-3 xs:px-4 rounded-xl xs:rounded-2xl bg-slate-950 border-2 border-amber-500/60 text-amber-300 placeholder-slate-600 text-lg xs:text-xl font-mono focus:outline-none text-center tracking-widest font-black dir-ltr cursor-default select-none"
+                  aria-label={isAr ? 'الرمز السري' : 'PIN Code'}
+                  className="w-full py-3.5 px-11 rounded-2xl bg-white border-2 border-amber-500 text-black caret-black placeholder-slate-400 text-xl font-mono focus:outline-none focus:border-amber-400 focus:ring-4 focus:ring-amber-500/25 text-center tracking-widest font-black dir-ltr cursor-text shadow-inner"
                 />
+                <button
+                  type="button"
+                  tabIndex={-1}
+                  onClick={() => {
+                    setShowPin((prev) => !prev);
+                    pinInputRef.current?.focus();
+                  }}
+                  title={showPin ? (isAr ? 'إخفاء الرمز' : 'Hide PIN') : isAr ? 'إظهار الرمز' : 'Show PIN'}
+                  className="absolute inset-y-0 left-3 flex items-center text-slate-600 hover:text-black transition-colors cursor-pointer"
+                >
+                  {showPin ? <EyeOff className="w-5 h-5" /> : <Eye className="w-5 h-5" />}
+                </button>
               </div>
 
               {error && (
-                <div className="p-2 xs:p-2.5 rounded-xl bg-rose-500/20 border border-rose-500/40 text-rose-300 text-xs font-bold text-center">
+                <div className="p-2.5 rounded-xl bg-rose-500/20 border border-rose-500/40 text-rose-300 text-xs font-bold text-center">
                   {error}
                 </div>
               )}
 
-              {/* On-screen Keypad with LTR ordering so '1' is on the left */}
-              <div className="grid grid-cols-3 gap-1.5 xs:gap-2 py-1 xs:py-2" dir="ltr">
-                {['1', '2', '3', '4', '5', '6', '7', '8', '9'].map((num) => (
-                  <button
-                    key={num}
-                    type="button"
-                    onClick={() => handleKeypadPress(num)}
-                    className="py-2 xs:py-2.5 sm:py-3.5 rounded-xl xs:rounded-2xl bg-slate-800 hover:bg-slate-700 active:bg-blue-600 text-white font-black text-lg xs:text-xl shadow-xs border border-slate-700/60 transition-all cursor-pointer"
-                  >
-                    {num}
-                  </button>
-                ))}
-                <button
-                  type="button"
-                  onClick={() => handleKeypadPress('clear')}
-                  className="py-2 xs:py-2.5 sm:py-3.5 rounded-xl xs:rounded-2xl bg-rose-950/60 hover:bg-rose-900 text-rose-300 font-extrabold text-[11px] xs:text-xs border border-rose-800/60 transition-all cursor-pointer"
-                >
-                  {isAr ? 'مسح' : 'Clear'}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleKeypadPress('0')}
-                  className="py-2 xs:py-2.5 sm:py-3.5 rounded-xl xs:rounded-2xl bg-slate-800 hover:bg-slate-700 active:bg-blue-600 text-white font-black text-lg xs:text-xl shadow-xs border border-slate-700/60 transition-all cursor-pointer"
-                >
-                  0
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleKeypadPress('back')}
-                  className="py-2 xs:py-2.5 sm:py-3.5 rounded-xl xs:rounded-2xl bg-slate-800 hover:bg-slate-700 text-slate-300 font-extrabold text-xs flex items-center justify-center border border-slate-700/60 transition-all cursor-pointer"
-                >
-                  <Delete className="w-4 h-4 xs:w-5 xs:h-5" />
-                </button>
-              </div>
-
-              <div className="flex gap-2 pt-0.5 xs:pt-1">
+              <div className="flex gap-2.5 pt-1">
                 <button
                   type="button"
                   onClick={() => {
                     setPinModalRep(null);
                     setError('');
                   }}
-                  className="w-1/3 py-2.5 xs:py-3 rounded-xl xs:rounded-2xl bg-slate-800 hover:bg-slate-700 text-slate-300 font-extrabold text-xs transition-all cursor-pointer"
+                  className="w-2/5 py-3 rounded-2xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-extrabold text-xs transition-all cursor-pointer"
                 >
-                  {isAr ? 'إلغاء' : 'Cancel'}
+                  {isAr ? 'تغيير الحساب' : 'Switch Account'}
                 </button>
                 <button
                   type="submit"
-                  className="w-2/3 py-2.5 xs:py-3 rounded-xl xs:rounded-2xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-black text-xs xs:text-sm shadow-lg shadow-amber-500/20 flex items-center justify-center gap-1.5 transition-all cursor-pointer"
+                  className="w-3/5 py-3 rounded-2xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-black text-sm shadow-lg shadow-amber-500/20 flex items-center justify-center gap-1.5 transition-all cursor-pointer"
                 >
-                  <span>{isAr ? 'تأكيد الدخول' : 'Confirm'}</span>
-                  <ArrowRight className="w-3.5 h-3.5 xs:w-4 xs:h-4 rtl:rotate-180" />
+                  <span>{isAr ? 'دخول' : 'Unlock'}</span>
+                  <ArrowRight className="w-4 h-4 rtl:rotate-180" />
                 </button>
               </div>
             </form>

@@ -192,6 +192,13 @@ async function createWindow() {
     if (!mainWindow) return;
     mainWindow.maximize();
     mainWindow.show();
+    mainWindow.focus();
+    mainWindow.webContents.focus();
+  });
+
+  mainWindow.webContents.on('did-finish-load', () => {
+    if (!mainWindow) return;
+    mainWindow.webContents.focus();
   });
 
   // Open external links (WhatsApp, Google Maps, etc.) in the default browser
