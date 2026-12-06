@@ -1547,6 +1547,23 @@ async function startServer() {
   let pgSchemaInitInFlight: Promise<void> | null = null;
   let pgSchemaInitialized = false;
 
+  const runPgSteps = async (label: string, steps: string[]): Promise<boolean> => {
+    for (let i = 0; i < steps.length; i++) {
+      const sql = steps[i];
+      if (!sql || !sql.trim()) continue;
+      try {
+        await executePgStrict(sql);
+      } catch (err: any) {
+        if (isConnectionLevelError(err)) {
+          console.warn(`[PG Step:${label}#${i + 1}] Connection lost:`, err?.message || err);
+          return false;
+        }
+        console.warn(`[PG Step:${label}#${i + 1}] Notice:`, err?.message || err);
+      }
+    }
+    return true;
+  };
+
   const ensurePgSchemaAndServices = () => {
     if (pgSchemaInitialized || pgSchemaInitInFlight || !isPgConfigured()) {
       return pgSchemaInitInFlight || Promise.resolve();
@@ -1554,42 +1571,41 @@ async function startServer() {
     pgSchemaInitInFlight = (async () => {
       await initializeDatabaseSchema();
       if (isPgConfigured()) {
-        await executePg(`
-          CREATE INDEX IF NOT EXISTS idx_payments_contract_id ON payments (contract_id);
-          CREATE INDEX IF NOT EXISTS idx_payments_customer_name ON payments (customer_name);
-          CREATE INDEX IF NOT EXISTS idx_payments_payment_date ON payments (payment_date);
-          CREATE INDEX IF NOT EXISTS idx_sales_customer_name ON sales (customer_name);
-          CREATE INDEX IF NOT EXISTS idx_sales_list_id ON sales (list_id);
-          CREATE INDEX IF NOT EXISTS idx_sales_status ON sales (status);
-          CREATE INDEX IF NOT EXISTS idx_deleted_records_lookup ON deleted_records (record_id, table_name);
-          ALTER TABLE customers ADD COLUMN IF NOT EXISTS updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP;
-          ALTER TABLE cash_funds ADD COLUMN IF NOT EXISTS order_index INTEGER DEFAULT 0;
-          ALTER TABLE customer_lists ADD COLUMN IF NOT EXISTS order_index INTEGER DEFAULT 0;
-          ALTER TABLE customer_lists ADD COLUMN IF NOT EXISTS receipt_template TEXT DEFAULT 'template_1';
-          ALTER TABLE employee_transactions ADD COLUMN IF NOT EXISTS employee_name TEXT;
-
-          WITH numbered_funds AS (
+        const schemaStepsOk = await runPgSteps('ensurePgSchemaAndServices', [
+          `CREATE INDEX IF NOT EXISTS idx_payments_contract_id ON payments (contract_id)`,
+          `CREATE INDEX IF NOT EXISTS idx_payments_customer_name ON payments (customer_name)`,
+          `CREATE INDEX IF NOT EXISTS idx_payments_payment_date ON payments (payment_date)`,
+          `CREATE INDEX IF NOT EXISTS idx_sales_customer_name ON sales (customer_name)`,
+          `CREATE INDEX IF NOT EXISTS idx_sales_list_id ON sales (list_id)`,
+          `CREATE INDEX IF NOT EXISTS idx_sales_status ON sales (status)`,
+          `CREATE INDEX IF NOT EXISTS idx_deleted_records_lookup ON deleted_records (record_id, table_name)`,
+          `ALTER TABLE customers ADD COLUMN IF NOT EXISTS updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP`,
+          `ALTER TABLE cash_funds ADD COLUMN IF NOT EXISTS order_index INTEGER DEFAULT 0`,
+          `ALTER TABLE customer_lists ADD COLUMN IF NOT EXISTS order_index INTEGER DEFAULT 0`,
+          `ALTER TABLE customer_lists ADD COLUMN IF NOT EXISTS receipt_template TEXT DEFAULT 'template_1'`,
+          `ALTER TABLE employee_transactions ADD COLUMN IF NOT EXISTS employee_name TEXT`,
+          `WITH numbered_funds AS (
             SELECT id, ROW_NUMBER() OVER (ORDER BY COALESCE(order_index, 0) ASC, created_at ASC, id ASC) - 1 as new_idx
             FROM cash_funds
           )
           UPDATE cash_funds cf
           SET order_index = nf.new_idx
           FROM numbered_funds nf
-          WHERE cf.id = nf.id AND (cf.order_index IS NULL);
-
-          WITH numbered_lists AS (
+          WHERE cf.id = nf.id AND (cf.order_index IS NULL)`,
+          `WITH numbered_lists AS (
             SELECT id, ROW_NUMBER() OVER (ORDER BY COALESCE(order_index, 0) ASC, created_at ASC, id ASC) - 1 as new_idx
             FROM customer_lists
           )
           UPDATE customer_lists cl
           SET order_index = nl.new_idx
           FROM numbered_lists nl
-          WHERE cl.id = nl.id AND (cl.order_index IS NULL);
-
-          DELETE FROM payment_conflicts WHERE id = '__appointments_sync_master__' OR status = 'appointment_sync_record';
-        `).catch(() => {});
+          WHERE cl.id = nl.id AND (cl.order_index IS NULL)`,
+          `DELETE FROM payment_conflicts WHERE id = '__appointments_sync_master__' OR status = 'appointment_sync_record'`,
+        ]);
         fileDb.delete('payment_conflicts', '__appointments_sync_master__');
-        pgSchemaInitialized = true;
+        if (schemaStepsOk) {
+          pgSchemaInitialized = true;
+        }
       }
       await cleanupDuplicateEntities().catch((e) => console.warn("Deduplication cleanup notice:", e));
       await recalculateAllFundBalancesInPg().catch((e) => console.warn("Recalculate balances notice:", e));
@@ -1645,6 +1661,26 @@ async function startServer() {
         pgSchemaInitInFlight = null;
       });
     return pgSchemaInitInFlight;
+  };
+
+  // Strict write helper: runs SQL against PG when configured and propagates SQL/schema/constraint errors
+  // so callers NEVER return false 200 OK; only returns null when PG is offline / connection-level error.
+  const execPgWrite = async (sql: string, params: any[] = []): Promise<any[] | null> => {
+    if (!isPgConfigured()) return null;
+    if (!pgSchemaInitialized) {
+      await ensurePgSchemaAndServices().catch(() => {});
+    }
+    if (!isPgConfigured()) return null;
+    try {
+      return await executePgStrict(sql, params);
+    } catch (err: any) {
+      if (isConnectionLevelError(err)) {
+        console.warn("[PG Write] Connection unavailable, falling back to FileDB:", err?.message || err);
+        return null;
+      }
+      console.error("[PG Write Failed]", err?.code || "", err?.message || err);
+      throw err;
+    }
   };
 
   const getSafeDbConnectionMeta = () => {
@@ -2505,7 +2541,7 @@ async function startServer() {
     try {
       const item = req.body;
       const id = item.id || `item_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
-      const saved = fileDb.upsert("inventory_items", {
+      const itemPayload = {
         id,
         name: item.name && item.name.trim() ? item.name : 'مادة',
         price: Number(item.price ?? item.sellingPrice ?? item.unitPrice) || 0,
@@ -2514,14 +2550,16 @@ async function startServer() {
         dailyInstallment: Number(item.dailyInstallment) || 0,
         category: item.category || '',
         createdAt: item.createdAt || new Date().toISOString()
-      });
+      };
 
       const query1 = `INSERT INTO inventory_items (id, name, price, purchase_price, quantity, daily_installment, category)
          VALUES ($1,$2,$3,$4,$5,$6,$7)
          ON CONFLICT (id) DO UPDATE SET name=EXCLUDED.name, price=EXCLUDED.price, purchase_price=EXCLUDED.purchase_price, quantity=EXCLUDED.quantity, daily_installment=EXCLUDED.daily_installment, category=EXCLUDED.category`;
-      const vals = [id, saved.name, saved.price, saved.purchasePrice, saved.quantity, saved.dailyInstallment, saved.category];
+      const vals = [id, itemPayload.name, itemPayload.price, itemPayload.purchasePrice, itemPayload.quantity, itemPayload.dailyInstallment, itemPayload.category];
 
-      await executePg(query1, vals);
+      await execPgWrite(query1, vals);
+      await execPgWrite(`DELETE FROM deleted_records WHERE record_id = $1`, [id]).catch(() => {});
+      const saved = fileDb.upsert("inventory_items", itemPayload);
 
       bumpSyncVersion();
       res.json({ success: true, item: saved });
@@ -2534,7 +2572,6 @@ async function startServer() {
     try {
       const { id } = req.params;
       const updates = req.body;
-      fileDb.update("inventory_items", id, updates);
 
       const fieldMap: Record<string, string> = {
         name: 'name',
@@ -2566,8 +2603,9 @@ async function startServer() {
 
       if (setClauses.length > 0) {
         values.push(id);
-        await executePg(`UPDATE inventory_items SET ${setClauses.join(', ')} WHERE id = $${idx}`, values);
+        await execPgWrite(`UPDATE inventory_items SET ${setClauses.join(', ')} WHERE id = $${idx}`, values);
       }
+      fileDb.update("inventory_items", id, updates);
 
       bumpSyncVersion();
       res.json({ success: true });
@@ -2628,21 +2666,18 @@ async function startServer() {
   let locationSchemaEnsured = false;
   const ensureLocationSchemaInPg = async () => {
     if (locationSchemaEnsured || !isPgConfigured()) return;
-    locationSchemaEnsured = true;
-    await executePg(`
-      ALTER TABLE sales ADD COLUMN IF NOT EXISTS record_number INTEGER;
-      CREATE INDEX IF NOT EXISTS idx_sales_record_number ON sales (record_number);
-      ALTER TABLE sales ADD COLUMN IF NOT EXISTS location_updated_at TEXT;
-      ALTER TABLE sales ADD COLUMN IF NOT EXISTS location_cleared_at TEXT;
-      ALTER TABLE customers ADD COLUMN IF NOT EXISTS location_updated_at TEXT;
-      ALTER TABLE customers ADD COLUMN IF NOT EXISTS location_cleared_at TEXT;
-      ALTER TABLE payments ADD COLUMN IF NOT EXISTS latitude DOUBLE PRECISION;
-      ALTER TABLE payments ADD COLUMN IF NOT EXISTS longitude DOUBLE PRECISION;
-
-      ${PG_RESEQUENCE_RECORD_NUMBERS_SQL};
-    `).catch(() => {
-      locationSchemaEnsured = false;
-    });
+    const ok = await runPgSteps('ensureLocationSchemaInPg', [
+      `ALTER TABLE sales ADD COLUMN IF NOT EXISTS record_number INTEGER`,
+      `CREATE INDEX IF NOT EXISTS idx_sales_record_number ON sales (record_number)`,
+      `ALTER TABLE sales ADD COLUMN IF NOT EXISTS location_updated_at TEXT`,
+      `ALTER TABLE sales ADD COLUMN IF NOT EXISTS location_cleared_at TEXT`,
+      `ALTER TABLE customers ADD COLUMN IF NOT EXISTS location_updated_at TEXT`,
+      `ALTER TABLE customers ADD COLUMN IF NOT EXISTS location_cleared_at TEXT`,
+      `ALTER TABLE payments ADD COLUMN IF NOT EXISTS latitude DOUBLE PRECISION`,
+      `ALTER TABLE payments ADD COLUMN IF NOT EXISTS longitude DOUBLE PRECISION`,
+      PG_RESEQUENCE_RECORD_NUMBERS_SQL,
+    ]);
+    locationSchemaEnsured = ok;
   };
 
   const resequenceRecordNumbersInPgAndFileDb = async () => {
@@ -3604,7 +3639,7 @@ async function startServer() {
 
       const recordNumber = await resolveUniqueRecordNumber(id, c.recordNumber ?? c.record_number);
 
-      const saved = fileDb.upsert("contracts", {
+      const contractPayload = {
         id,
         recordNumber,
         customerName: c.customerName || '',
@@ -3635,7 +3670,7 @@ async function startServer() {
         completedAt: c.completedAt || null,
         updatedAt: c.updatedAt || null,
         isEdited: Boolean(c.isEdited)
-      });
+      };
 
       await ensureLocationSchemaInPg();
       const sql1 = `INSERT INTO sales (
@@ -3667,21 +3702,22 @@ async function startServer() {
           location_updated_at = EXCLUDED.location_updated_at,
           location_cleared_at = EXCLUDED.location_cleared_at`;
       const vals = [
-        id, saved.recordNumber, saved.customerName, saved.customerPhone, saved.customerAddress, saved.itemId, saved.itemName,
-        saved.itemQuantity, saved.purchasePrice, saved.listId, saved.listName,
-        saved.totalPrice, saved.advancePayment, saved.remainingBalance, saved.dailyInstallment,
-        saved.startDate, saved.notes, saved.status, saved.lastPaymentDate, saved.totalPaid,
-        saved.repName, saved.createdAt, saved.completedAt, saved.updatedAt, saved.isEdited,
-        saved.latitude, saved.longitude, saved.locationAddress, saved.locationUpdatedAt, saved.locationClearedAt
+        id, contractPayload.recordNumber, contractPayload.customerName, contractPayload.customerPhone, contractPayload.customerAddress, contractPayload.itemId, contractPayload.itemName,
+        contractPayload.itemQuantity, contractPayload.purchasePrice, contractPayload.listId, contractPayload.listName,
+        contractPayload.totalPrice, contractPayload.advancePayment, contractPayload.remainingBalance, contractPayload.dailyInstallment,
+        contractPayload.startDate, contractPayload.notes, contractPayload.status, contractPayload.lastPaymentDate, contractPayload.totalPaid,
+        contractPayload.repName, contractPayload.createdAt, contractPayload.completedAt, contractPayload.updatedAt, contractPayload.isEdited,
+        contractPayload.latitude, contractPayload.longitude, contractPayload.locationAddress, contractPayload.locationUpdatedAt, contractPayload.locationClearedAt
       ];
 
-      console.log(`[POST /api/contracts] Inserting contract ${id} for customer ${saved.customerName}...`);
-      await executePg(sql1, vals);
-      await executePg("DELETE FROM deleted_records WHERE record_id = $1", [id]).catch(() => {});
+      console.log(`[POST /api/contracts] Inserting contract ${id} for customer ${contractPayload.customerName}...`);
+      await execPgWrite(sql1, vals);
+      await execPgWrite("DELETE FROM deleted_records WHERE record_id = $1", [id]).catch(() => {});
+      const saved = fileDb.upsert("contracts", contractPayload);
       await upsertCustomerFromSaleInPg(saved).catch(() => {});
       await resequenceRecordNumbersInPgAndFileDb();
       const updatedSaved = (fileDb.get<any>("contracts") || []).find((x: any) => x.id === id) || saved;
-      console.log(`[POST /api/contracts] Inserted ${id} into PostgreSQL successfully.`);
+      console.log(`[POST /api/contracts] Inserted ${id} into database successfully.`);
 
       bumpSyncVersion();
       const priceFmt = Number(updatedSaved.totalPrice || 0).toLocaleString('en-US');
@@ -3823,7 +3859,7 @@ async function startServer() {
               saved.startDate, saved.notes, saved.status, saved.lastPaymentDate, saved.totalPaid,
               saved.repName, saved.createdAt, saved.completedAt, saved.updatedAt, saved.isEdited
             ];
-            await executePg(sql, vals).catch((e) => console.warn('Bulk contract insert error:', e));
+            await execPgWrite(sql, vals);
           })
         );
       }
@@ -3846,6 +3882,21 @@ async function startServer() {
               const createdAt = p.createdAt || p.created_at || new Date().toISOString();
               const resolvedFundId = await resolveFundIdForPayment(p.fundId || p.fund_id, contractId);
 
+              await execPgWrite(
+                `INSERT INTO payments (id, contract_id, customer_name, amount, amount_paid, payment_date, rep_name, note, fund_id, updated_at, created_at, is_edited)
+                 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
+                 ON CONFLICT (id) DO UPDATE SET
+                   contract_id = EXCLUDED.contract_id,
+                   customer_name = EXCLUDED.customer_name,
+                   amount = EXCLUDED.amount,
+                   amount_paid = EXCLUDED.amount_paid,
+                   payment_date = EXCLUDED.payment_date,
+                   rep_name = EXCLUDED.rep_name,
+                   note = EXCLUDED.note,
+                   fund_id = EXCLUDED.fund_id`,
+                [pid, contractId, customerName, amt, amt, paymentDate, repName, note, resolvedFundId, p.updatedAt || null, createdAt, Boolean(p.isEdited ?? p.is_edited)]
+              );
+
               const savedP = fileDb.upsert("payments", {
                 id: pid,
                 contractId,
@@ -3861,21 +3912,6 @@ async function startServer() {
                 isEdited: Boolean(p.isEdited ?? p.is_edited),
               });
               savedPayments.push(savedP);
-
-              await executePg(
-                `INSERT INTO payments (id, contract_id, customer_name, amount, amount_paid, payment_date, rep_name, note, fund_id, updated_at, created_at, is_edited)
-                 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
-                 ON CONFLICT (id) DO UPDATE SET
-                   contract_id = EXCLUDED.contract_id,
-                   customer_name = EXCLUDED.customer_name,
-                   amount = EXCLUDED.amount,
-                   amount_paid = EXCLUDED.amount_paid,
-                   payment_date = EXCLUDED.payment_date,
-                   rep_name = EXCLUDED.rep_name,
-                   note = EXCLUDED.note,
-                   fund_id = EXCLUDED.fund_id`,
-                [pid, contractId, customerName, amt, amt, paymentDate, repName, note, resolvedFundId, p.updatedAt || null, createdAt, Boolean(p.isEdited ?? p.is_edited)]
-              ).catch((e) => console.warn('Bulk payment insert error:', e));
             })
           );
         }
@@ -4018,8 +4054,6 @@ async function startServer() {
         delete normalizedUpdates.location_cleared_at;
       }
 
-      fileDb.update("contracts", id, normalizedUpdates);
-
       const setClauses: string[] = [];
       const values: any[] = [];
       let idx = 1;
@@ -4035,13 +4069,18 @@ async function startServer() {
         }
       }
 
+      let updatedRows: any[] | null = null;
       if (setClauses.length > 0) {
         values.push(id);
-        const updatedRows = await executePg(
+        updatedRows = await execPgWrite(
           `UPDATE sales SET ${setClauses.join(', ')} WHERE id = $${idx} RETURNING *`,
           values
         );
-        await executePg("DELETE FROM deleted_records WHERE record_id = $1", [id]).catch(() => {});
+        await execPgWrite("DELETE FROM deleted_records WHERE record_id = $1", [id]).catch(() => {});
+      }
+      fileDb.update("contracts", id, normalizedUpdates);
+
+      if (setClauses.length > 0) {
 
         if (hasLatOrLng) {
           await executePg(`
@@ -4502,7 +4541,7 @@ async function startServer() {
       const latitude = p.latitude != null ? Number(p.latitude) : null;
       const longitude = p.longitude != null ? Number(p.longitude) : null;
 
-      const saved = fileDb.upsert("payments", {
+      const paymentPayload = {
         id,
         contractId,
         customerName,
@@ -4517,7 +4556,7 @@ async function startServer() {
         updatedAt: p.updatedAt || null,
         createdAt,
         isEdited
-      });
+      };
 
       const sql1 = `INSERT INTO payments (id, contract_id, customer_name, amount, amount_paid, payment_date, rep_name, note, fund_id, updated_at, created_at, is_edited, latitude, longitude)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
@@ -4536,8 +4575,9 @@ async function startServer() {
            longitude = COALESCE(EXCLUDED.longitude, payments.longitude)`;
       const vals = [id, contractId, customerName, amountVal, amountVal, paymentDate, repName, note, resolvedFundId, p.updatedAt || null, createdAt, isEdited, latitude, longitude];
 
-      await executePg(sql1, vals);
-      await executePg("DELETE FROM deleted_records WHERE record_id = $1", [id]).catch(() => {});
+      await execPgWrite(sql1, vals);
+      await execPgWrite("DELETE FROM deleted_records WHERE record_id = $1", [id]).catch(() => {});
+      const saved = fileDb.upsert("payments", paymentPayload);
 
       // If payment has GPS location, immediately reflect it as the customer's location on the map
       if (contractId && latitude != null && longitude != null && !isNaN(latitude) && !isNaN(longitude) && latitude !== 0 && longitude !== 0) {
@@ -4630,8 +4670,6 @@ async function startServer() {
         await recordPaymentFundAdjustment(id, resolvedFundId, newAmt, cName, rName, pDate, false);
       }
 
-      fileDb.update("payments", id, { ...updates, amount: newAmt, amountPaid: newAmt, fundId: resolvedFundId || updates.fundId });
-
       const fieldMap: Record<string, string> = {
         contractId: 'contract_id',
         contract_id: 'contract_id',
@@ -4686,9 +4724,10 @@ async function startServer() {
 
       if (setClauses.length > 0) {
         values.push(id);
-        await executePg(`UPDATE payments SET ${setClauses.join(', ')} WHERE id = $${idx}`, values).catch(() => {});
-        await executePg("DELETE FROM deleted_records WHERE record_id = $1", [id]).catch(() => {});
+        await execPgWrite(`UPDATE payments SET ${setClauses.join(', ')} WHERE id = $${idx}`, values);
+        await execPgWrite("DELETE FROM deleted_records WHERE record_id = $1", [id]).catch(() => {});
       }
+      fileDb.update("payments", id, { ...updates, amount: newAmt, amountPaid: newAmt, fundId: resolvedFundId || updates.fundId });
 
       await syncContractBalancesInPgAndFileDb(contractId ? [contractId] : undefined);
       bumpSyncVersion();
@@ -5001,51 +5040,51 @@ async function startServer() {
         return res.status(400).json({ error: "اسم الصندوق مطلوب" });
       }
       const normName = normalizeEntityName(fundName);
+      const id = f.id || `fund_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
 
-      // Check duplicate in fileDb
+      // Check duplicate in fileDb (exclude self id for idempotent retries/upserts)
       const existingFunds = fileDb.get<any>("cash_funds") || [];
-      if (existingFunds.some((item: any) => normalizeEntityName(item.name) === normName)) {
+      if (existingFunds.some((item: any) => item.id !== id && normalizeEntityName(item.name) === normName)) {
         return res.status(400).json({ error: "عذراً، اسم الصندوق مسجل مسبقاً ولا يمكن تكرار أسماء الصناديق" });
       }
 
-      // Check duplicate in Postgres
+      // Check duplicate in Postgres (exclude self id)
       if (isPgConfigured()) {
-        const checkPg = await executePg(
-          "SELECT id FROM cash_funds WHERE LOWER(TRIM(REGEXP_REPLACE(name, '\\s+', ' ', 'g'))) = $1",
-          [normName]
-        );
+        const checkPg = await executePgStrict(
+          "SELECT id FROM cash_funds WHERE id != $2 AND LOWER(TRIM(REGEXP_REPLACE(name, '\\s+', ' ', 'g'))) = $1",
+          [normName, id]
+        ).catch(() => []);
         if (checkPg && checkPg.length > 0) {
           return res.status(400).json({ error: "عذراً، اسم الصندوق مسجل مسبقاً ولا يمكن تكرار أسماء الصناديق" });
         }
       }
 
-      const id = f.id || `fund_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
       const orderIndexVal = f.orderIndex !== undefined ? Number(f.orderIndex) : existingFunds.length;
-      const saved = fileDb.upsert("cash_funds", {
+      const fundPayload = {
         id,
         name: f.name || '',
         balance: Number(f.balance) || 0,
         description: f.description || '',
         orderIndex: orderIndexVal,
         createdAt: f.createdAt || new Date().toISOString()
-      });
+      };
 
       const sql1 = `INSERT INTO cash_funds (id, name, balance, description, order_index) VALUES ($1,$2,$3,$4,$5)
          ON CONFLICT (id) DO UPDATE SET balance = EXCLUDED.balance, name = EXCLUDED.name, order_index = COALESCE(EXCLUDED.order_index, cash_funds.order_index)`;
-      const vals = [id, saved.name, saved.balance, saved.description, orderIndexVal];
+      const vals = [id, fundPayload.name, fundPayload.balance, fundPayload.description, orderIndexVal];
 
-      await executePg(sql1, vals);
+      await execPgWrite(sql1, vals);
+      await execPgWrite(`DELETE FROM deleted_records WHERE record_id = $1`, [id]).catch(() => {});
+      const saved = fileDb.upsert("cash_funds", fundPayload);
 
       if (saved.balance > 0) {
-        const initId = `ft_init_${id}_${Date.now()}`;
+        const initId = `ft_init_${id}`;
         const note = 'رصيد افتتاحي للصندوق';
-        if (isPgConfigured()) {
-          await executePg(`
-            INSERT INTO fund_transactions (id, fund_id, type, amount, note, rep_name, created_at)
-            VALUES ($1, $2, 'deposit', $3, $4, 'الإدارة', NOW()::text)
-            ON CONFLICT (id) DO NOTHING
-          `, [initId, id, saved.balance, note]).catch(() => {});
-        }
+        await execPgWrite(`
+          INSERT INTO fund_transactions (id, fund_id, type, amount, note, rep_name, created_at)
+          VALUES ($1, $2, 'deposit', $3, $4, 'الإدارة', $5)
+          ON CONFLICT (id) DO NOTHING
+        `, [initId, id, saved.balance, note, saved.createdAt]);
         fileDb.upsert("fund_transactions", {
           id: initId,
           fundId: id,
@@ -5053,7 +5092,7 @@ async function startServer() {
           amount: saved.balance,
           note,
           repName: 'الإدارة',
-          createdAt: new Date().toISOString()
+          createdAt: saved.createdAt
         });
         await recalculateAllFundBalancesInPg();
       }
@@ -5185,20 +5224,20 @@ async function startServer() {
         ? Number(updates.orderIndex ?? updates.order_index)
         : existingFund?.orderIndex;
 
-      fileDb.update("cash_funds", id, {
-        ...updates,
-        balance: balanceToSet ?? existingFund?.balance ?? 0,
-        ...(orderIndexToSet !== undefined ? { orderIndex: orderIndexToSet } : {})
-      });
-      await executePg(
+      await execPgWrite(
         `UPDATE cash_funds SET 
            name = COALESCE($1, name), 
            balance = COALESCE($2, balance), 
            description = COALESCE($3, description),
            order_index = COALESCE($4, order_index)
          WHERE id = $5`,
-        [updates.name, balanceToSet !== undefined ? balanceToSet : null, updates.description, orderIndexToSet !== undefined ? orderIndexToSet : null, id]
+        [updates.name ?? null, balanceToSet !== undefined ? balanceToSet : null, updates.description ?? null, orderIndexToSet !== undefined ? orderIndexToSet : null, id]
       );
+      fileDb.update("cash_funds", id, {
+        ...updates,
+        balance: balanceToSet ?? existingFund?.balance ?? 0,
+        ...(orderIndexToSet !== undefined ? { orderIndex: orderIndexToSet } : {})
+      });
 
       await recalculateAllFundBalancesInPg();
       bumpSyncVersion();
@@ -5266,27 +5305,27 @@ async function startServer() {
         return res.status(400).json({ error: "اسم القائمة مطلوب" });
       }
       const normName = normalizeEntityName(listName);
+      const id = l.id || `list_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
 
       const existingLists = fileDb.get<any>("customer_lists") || [];
-      if (existingLists.some((item: any) => normalizeEntityName(item.name) === normName)) {
+      if (existingLists.some((item: any) => item.id !== id && normalizeEntityName(item.name) === normName)) {
         return res.status(400).json({ error: "عذراً، اسم القائمة مسجل مسبقاً ولا يمكن تكرار أسماء القوائم" });
       }
 
       if (isPgConfigured()) {
-        const checkPg = await executePg(
-          "SELECT id FROM customer_lists WHERE LOWER(TRIM(REGEXP_REPLACE(name, '\\s+', ' ', 'g'))) = $1",
-          [normName]
-        );
+        const checkPg = await executePgStrict(
+          "SELECT id FROM customer_lists WHERE id != $2 AND LOWER(TRIM(REGEXP_REPLACE(name, '\\s+', ' ', 'g'))) = $1",
+          [normName, id]
+        ).catch(() => []);
         if (checkPg && checkPg.length > 0) {
           return res.status(400).json({ error: "عذراً، اسم القائمة مسجل مسبقاً ولا يمكن تكرار أسماء القوائم" });
         }
       }
 
-      const id = l.id || `list_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
       const fundIdVal = l.fundId || l.fund_id || '';
       const orderIndexVal = l.orderIndex !== undefined ? Number(l.orderIndex) : existingLists.length;
       const receiptTemplateVal = l.receiptTemplate || l.receipt_template || 'template_1';
-      const saved = fileDb.upsert("customer_lists", {
+      const listPayload = {
         id,
         name: l.name || '',
         fundId: fundIdVal,
@@ -5296,13 +5335,15 @@ async function startServer() {
         receiptTemplate: receiptTemplateVal,
         receipt_template: receiptTemplateVal,
         createdAt: l.createdAt || new Date().toISOString()
-      });
+      };
 
-      await executePg(
+      await execPgWrite(
         `INSERT INTO customer_lists (id, name, fund_id, description, order_index, receipt_template) VALUES ($1,$2,$3,$4,$5,$6)
          ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name, fund_id = EXCLUDED.fund_id, order_index = COALESCE(EXCLUDED.order_index, customer_lists.order_index), receipt_template = COALESCE(EXCLUDED.receipt_template, customer_lists.receipt_template)`,
-        [id, saved.name, saved.fundId || null, saved.description, orderIndexVal, receiptTemplateVal]
+        [id, listPayload.name, listPayload.fundId || null, listPayload.description, orderIndexVal, receiptTemplateVal]
       );
+      await execPgWrite(`DELETE FROM deleted_records WHERE record_id = $1`, [id]).catch(() => {});
+      const saved = fileDb.upsert("customer_lists", listPayload);
 
       await resequenceRecordNumbersInPgAndFileDb();
       bumpSyncVersion();
@@ -5354,10 +5395,10 @@ async function startServer() {
         }
 
         if (isPgConfigured()) {
-          const checkPg = await executePg(
+          const checkPg = await executePgStrict(
             "SELECT id FROM customer_lists WHERE id != $1 AND LOWER(TRIM(REGEXP_REPLACE(name, '\\s+', ' ', 'g'))) = $2",
             [id, normName]
-          );
+          ).catch(() => []);
           if (checkPg && checkPg.length > 0) {
             return res.status(400).json({ error: "عذراً، اسم القائمة مسجل مسبقاً ولا يمكن تكرار أسماء القوائم" });
           }
@@ -5380,8 +5421,7 @@ async function startServer() {
         ...(orderIndexToSet !== undefined ? { orderIndex: orderIndexToSet } : {}),
         ...(receiptTemplateVal !== undefined ? { receiptTemplate: receiptTemplateVal, receipt_template: receiptTemplateVal } : {})
       };
-      fileDb.update("customer_lists", id, mergedList);
-      await executePg(
+      await execPgWrite(
         `UPDATE customer_lists SET 
            name = COALESCE($1, name), 
            fund_id = COALESCE($2, fund_id), 
@@ -5389,8 +5429,9 @@ async function startServer() {
            order_index = COALESCE($4, order_index),
            receipt_template = COALESCE($5, receipt_template)
          WHERE id = $6`, 
-        [updates.name, fundIdVal, updates.description, orderIndexToSet !== undefined ? orderIndexToSet : null, receiptTemplateVal ?? null, id]
+        [updates.name ?? null, fundIdVal ?? null, updates.description ?? null, orderIndexToSet !== undefined ? orderIndexToSet : null, receiptTemplateVal ?? null, id]
       );
+      fileDb.update("customer_lists", id, mergedList);
       await resequenceRecordNumbersInPgAndFileDb();
       bumpSyncVersion();
       res.json({ success: true });
@@ -5489,7 +5530,7 @@ async function startServer() {
 
       if (isPgConfigured()) {
         await ensureLocationSchemaInPg();
-        await executePg(`
+        await execPgWrite(`
           INSERT INTO customers (
             id, name, phone, address, list_id, list_name, notes,
             total_purchases, total_paid, remaining_balance, status,
@@ -5515,8 +5556,8 @@ async function startServer() {
           id, name, phone, address, listId, listName, notes,
           totalPurchases, totalPaid, remainingBalance, status,
           latVal, lngVal, locAddrVal, locUpdVal, hasValidCoords
-        ]).catch(() => {});
-        await executePg(`DELETE FROM deleted_records WHERE record_id = $1`, [id]).catch(() => {});
+        ]);
+        await execPgWrite(`DELETE FROM deleted_records WHERE record_id = $1`, [id]).catch(() => {});
       }
 
       const customerPayload = {
@@ -5566,7 +5607,7 @@ async function startServer() {
 
       if (isPgConfigured()) {
         await ensureLocationSchemaInPg();
-        const updCust = await executePg(`
+        const updCust = await execPgWrite(`
           UPDATE customers SET
             name = COALESCE($1, name),
             phone = COALESCE($2, phone),
@@ -5597,7 +5638,7 @@ async function startServer() {
           locUpdVal ?? null,
           locClearedVal ?? null,
           id
-        ]).catch(() => []);
+        ]);
 
         if (hasLocationUpdate) {
           const custName = updCust?.[0]?.name || b.name || null;
@@ -5810,24 +5851,24 @@ async function startServer() {
         return res.status(400).json({ error: "اسم المندوب مطلوب" });
       }
       const normName = normalizeEntityName(repName);
+      const id = r.id || `rep_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
 
       const existingReps = fileDb.get<any>("reps") || [];
-      if (existingReps.some((item: any) => normalizeEntityName(item.name) === normName)) {
+      if (existingReps.some((item: any) => item.id !== id && normalizeEntityName(item.name) === normName)) {
         return res.status(400).json({ error: "عذراً، اسم المندوب مسجل مسبقاً ولا يمكن تكرار أسماء المندوبين" });
       }
 
       if (isPgConfigured()) {
-        const checkPg = await executePg(
-          "SELECT id FROM reps WHERE LOWER(TRIM(REGEXP_REPLACE(name, '\\s+', ' ', 'g'))) = $1",
-          [normName]
-        );
+        const checkPg = await executePgStrict(
+          "SELECT id FROM reps WHERE id != $2 AND LOWER(TRIM(REGEXP_REPLACE(name, '\\s+', ' ', 'g'))) = $1",
+          [normName, id]
+        ).catch(() => []);
         if (checkPg && checkPg.length > 0) {
           return res.status(400).json({ error: "عذراً، اسم المندوب مسجل مسبقاً ولا يمكن تكرار أسماء المندوبين" });
         }
       }
 
-      const id = r.id || `rep_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
-      const saved = fileDb.upsert("reps", {
+      const repPayload = {
         id,
         name: r.name || '',
         phone: r.phone || '',
@@ -5839,14 +5880,16 @@ async function startServer() {
         canSell: r.canSell !== false,
         allowedListIds: Array.isArray(r.allowedListIds) ? r.allowedListIds : ['all'],
         avatarUrl: r.avatarUrl || r.avatar_url || ''
-      });
+      };
 
       const sql1 = `INSERT INTO reps (id, name, phone, code, role, can_edit, can_delete, can_move_customer, can_sell, allowed_list_ids, avatar_url)
          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
          ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name, phone = EXCLUDED.phone, code = EXCLUDED.code, role = EXCLUDED.role, can_edit = EXCLUDED.can_edit, can_delete = EXCLUDED.can_delete, can_move_customer = EXCLUDED.can_move_customer, can_sell = EXCLUDED.can_sell, allowed_list_ids = EXCLUDED.allowed_list_ids, avatar_url = COALESCE(NULLIF(EXCLUDED.avatar_url, ''), reps.avatar_url)`;
-      const vals = [id, saved.name, saved.phone, saved.code, saved.role, saved.canEdit, saved.canDelete, saved.canMoveCustomer, saved.canSell, JSON.stringify(saved.allowedListIds), saved.avatarUrl || null];
+      const vals = [id, repPayload.name, repPayload.phone, repPayload.code, repPayload.role, repPayload.canEdit, repPayload.canDelete, repPayload.canMoveCustomer, repPayload.canSell, JSON.stringify(repPayload.allowedListIds), repPayload.avatarUrl || null];
 
-      await executePg(sql1, vals);
+      await execPgWrite(sql1, vals);
+      await execPgWrite(`DELETE FROM deleted_records WHERE record_id = $1`, [id]).catch(() => {});
+      const saved = fileDb.upsert("reps", repPayload);
 
       bumpSyncVersion();
       res.json({ success: true, rep: saved });
@@ -5873,18 +5916,17 @@ async function startServer() {
         }
 
         if (isPgConfigured()) {
-          const checkPg = await executePg(
+          const checkPg = await executePgStrict(
             "SELECT id FROM reps WHERE id != $1 AND LOWER(TRIM(REGEXP_REPLACE(name, '\\s+', ' ', 'g'))) = $2",
             [id, normName]
-          );
+          ).catch(() => []);
           if (checkPg && checkPg.length > 0) {
             return res.status(400).json({ error: "عذراً، اسم المندوب مسجل مسبقاً ولا يمكن تكرار أسماء المندوبين" });
           }
         }
       }
 
-      fileDb.update("reps", id, updates);
-      await executePg(
+      await execPgWrite(
         `UPDATE reps SET 
            name = COALESCE(NULLIF($1, ''), name), 
            phone = COALESCE(NULLIF($2, ''), phone), 
@@ -5911,6 +5953,7 @@ async function startServer() {
           id
         ]
       );
+      fileDb.update("reps", id, updates);
       bumpSyncVersion();
       res.json({ success: true });
     } catch (err: any) {
@@ -6268,21 +6311,20 @@ async function startServer() {
       const repName = t.repName || t.rep_name || '';
       const createdAt = t.createdAt || t.created_at || new Date().toISOString();
 
-      if (isPgConfigured()) {
-        await executePg(
-          `INSERT INTO fund_transactions (id, fund_id, target_fund_id, type, amount, note, rep_name, created_at)
-           VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
-           ON CONFLICT (id) DO UPDATE 
-           SET fund_id = EXCLUDED.fund_id,
-               target_fund_id = EXCLUDED.target_fund_id,
-               type = EXCLUDED.type,
-               amount = EXCLUDED.amount,
-               note = EXCLUDED.note,
-               rep_name = EXCLUDED.rep_name,
-               created_at = EXCLUDED.created_at`,
-          [id, fundId, targetFundId, type, amount, note, repName, createdAt]
-        ).catch(() => {});
-      }
+      await execPgWrite(
+        `INSERT INTO fund_transactions (id, fund_id, target_fund_id, type, amount, note, rep_name, created_at)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
+         ON CONFLICT (id) DO UPDATE 
+         SET fund_id = EXCLUDED.fund_id,
+             target_fund_id = EXCLUDED.target_fund_id,
+             type = EXCLUDED.type,
+             amount = EXCLUDED.amount,
+             note = EXCLUDED.note,
+             rep_name = EXCLUDED.rep_name,
+             created_at = EXCLUDED.created_at`,
+        [id, fundId, targetFundId, type, amount, note, repName, createdAt]
+      );
+      await execPgWrite(`DELETE FROM deleted_records WHERE record_id = $1`, [id]).catch(() => {});
 
       const saved = fileDb.upsert("fund_transactions", {
         id,
@@ -6309,20 +6351,18 @@ async function startServer() {
       const { id } = req.params;
       const updates = req.body;
 
+      await execPgWrite(
+        `UPDATE fund_transactions SET 
+           fund_id = COALESCE($1, fund_id),
+           target_fund_id = COALESCE($2, target_fund_id),
+           type = COALESCE($3, type),
+           amount = COALESCE($4, amount),
+           note = COALESCE($5, note),
+           rep_name = COALESCE($6, rep_name)
+         WHERE id = $7`,
+        [updates.fundId || updates.fund_id || null, updates.targetFundId || updates.target_fund_id || null, updates.type ?? null, updates.amount ?? null, updates.note ?? null, updates.repName || updates.rep_name || null, id]
+      );
       fileDb.update("fund_transactions", id, updates);
-      if (isPgConfigured()) {
-        await executePg(
-          `UPDATE fund_transactions SET 
-             fund_id = COALESCE($1, fund_id),
-             target_fund_id = COALESCE($2, target_fund_id),
-             type = COALESCE($3, type),
-             amount = COALESCE($4, amount),
-             note = COALESCE($5, note),
-             rep_name = COALESCE($6, rep_name)
-           WHERE id = $7`,
-          [updates.fundId || updates.fund_id, updates.targetFundId || updates.target_fund_id, updates.type, updates.amount, updates.note, updates.repName || updates.rep_name, id]
-        ).catch(() => {});
-      }
 
       await recalculateAllFundBalancesInPg();
 
@@ -6381,24 +6421,24 @@ async function startServer() {
         return res.status(400).json({ error: "اسم الموظف مطلوب" });
       }
       const normName = normalizeEntityName(empName);
+      const id = e.id || `emp_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
 
       const existingEmps = fileDb.get<any>("employees") || [];
-      if (existingEmps.some((item: any) => normalizeEntityName(item.name) === normName)) {
+      if (existingEmps.some((item: any) => item.id !== id && normalizeEntityName(item.name) === normName)) {
         return res.status(400).json({ error: "عذراً، اسم الموظف مسجل مسبقاً ولا يمكن تكرار أسماء الموظفين" });
       }
 
       if (isPgConfigured()) {
-        const checkPg = await executePg(
-          "SELECT id FROM employees WHERE LOWER(TRIM(REGEXP_REPLACE(name, '\\s+', ' ', 'g'))) = $1",
-          [normName]
-        );
+        const checkPg = await executePgStrict(
+          "SELECT id FROM employees WHERE id != $2 AND LOWER(TRIM(REGEXP_REPLACE(name, '\\s+', ' ', 'g'))) = $1",
+          [normName, id]
+        ).catch(() => []);
         if (checkPg && checkPg.length > 0) {
           return res.status(400).json({ error: "عذراً، اسم الموظف مسجل مسبقاً ولا يمكن تكرار أسماء الموظفين" });
         }
       }
 
-      const id = e.id || `emp_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
-      const saved = fileDb.upsert("employees", {
+      const empPayload = {
         id,
         name: e.name || '',
         phone: e.phone || '',
@@ -6410,14 +6450,16 @@ async function startServer() {
         isRep: Boolean(e.isRep),
         repId: e.repId || null,
         createdAt: e.createdAt || new Date().toISOString()
-      });
+      };
 
-      await executePg(
+      await execPgWrite(
         `INSERT INTO employees (id, name, phone, job_title, position, salary, debt_balance, total_debt, is_rep, rep_id, created_at)
          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
          ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name, salary = EXCLUDED.salary, debt_balance = EXCLUDED.debt_balance`,
-        [id, saved.name, saved.phone, saved.jobTitle, saved.position, saved.salary, saved.debtBalance, saved.totalDebt, saved.isRep, saved.repId, saved.createdAt]
+        [id, empPayload.name, empPayload.phone, empPayload.jobTitle, empPayload.position, empPayload.salary, empPayload.debtBalance, empPayload.totalDebt, empPayload.isRep, empPayload.repId, empPayload.createdAt]
       );
+      await execPgWrite(`DELETE FROM deleted_records WHERE record_id = $1`, [id]).catch(() => {});
+      const saved = fileDb.upsert("employees", empPayload);
 
       bumpSyncVersion();
       res.json({ success: true, employee: saved });
@@ -6444,21 +6486,21 @@ async function startServer() {
         }
 
         if (isPgConfigured()) {
-          const checkPg = await executePg(
+          const checkPg = await executePgStrict(
             "SELECT id FROM employees WHERE id != $1 AND LOWER(TRIM(REGEXP_REPLACE(name, '\\s+', ' ', 'g'))) = $2",
             [id, normName]
-          );
+          ).catch(() => []);
           if (checkPg && checkPg.length > 0) {
             return res.status(400).json({ error: "عذراً، اسم الموظف مسجل مسبقاً ولا يمكن تكرار أسماء الموظفين" });
           }
         }
       }
 
-      fileDb.update("employees", id, updates);
-      await executePg(
+      await execPgWrite(
         `UPDATE employees SET name = COALESCE($1, name), phone = COALESCE($2, phone), job_title = COALESCE($3, job_title), position = COALESCE($4, position), salary = COALESCE($5, salary), debt_balance = COALESCE($6, debt_balance), total_debt = COALESCE($7, total_debt) WHERE id = $8`,
-        [updates.name, updates.phone, updates.jobTitle, updates.position, updates.salary, updates.debtBalance, updates.totalDebt, id]
+        [updates.name ?? null, updates.phone ?? null, updates.jobTitle ?? null, updates.position ?? null, updates.salary ?? null, updates.debtBalance ?? null, updates.totalDebt ?? null, id]
       );
+      fileDb.update("employees", id, updates);
       bumpSyncVersion();
       res.json({ success: true });
     } catch (err: any) {
@@ -6568,7 +6610,7 @@ async function startServer() {
     try {
       const et = req.body;
       const id = et.id || `emptx_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
-      const saved = fileDb.upsert("employee_transactions", {
+      const empTxPayload = {
         id,
         employeeId: et.employeeId || '',
         employeeName: et.employeeName || et.repName || '',
@@ -6579,15 +6621,17 @@ async function startServer() {
         note: et.notes || et.note || '',
         repName: et.repName || et.employeeName || '',
         createdAt: et.createdAt || new Date().toISOString()
-      });
+      };
 
-      await executePg(
-        `INSERT INTO employee_transactions (id, employee_id, fund_id, type, amount, notes, note, rep_name, created_at)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
+      await execPgWrite(
+        `INSERT INTO employee_transactions (id, employee_id, employee_name, fund_id, type, amount, notes, note, rep_name, created_at)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
          ON CONFLICT (id) DO UPDATE SET
-           amount = EXCLUDED.amount, type = EXCLUDED.type, notes = EXCLUDED.notes, fund_id = EXCLUDED.fund_id`,
-        [id, saved.employeeId, saved.fundId, saved.type, saved.amount, saved.notes, saved.notes, saved.repName, saved.createdAt]
+           amount = EXCLUDED.amount, type = EXCLUDED.type, notes = EXCLUDED.notes, fund_id = EXCLUDED.fund_id, employee_name = COALESCE(NULLIF(EXCLUDED.employee_name, ''), employee_transactions.employee_name)`,
+        [id, empTxPayload.employeeId, empTxPayload.employeeName, empTxPayload.fundId, empTxPayload.type, empTxPayload.amount, empTxPayload.notes, empTxPayload.notes, empTxPayload.repName, empTxPayload.createdAt]
       );
+      await execPgWrite(`DELETE FROM deleted_records WHERE record_id = $1`, [id]).catch(() => {});
+      const saved = fileDb.upsert("employee_transactions", empTxPayload);
 
       const isLoan = saved.type === 'loan' || (saved.type as string) === 'debt' || (saved.type as string) === 'سلفة' || (saved.type as string) === 'دين';
       const amount = Number(saved.amount) || 0;
@@ -6599,14 +6643,12 @@ async function startServer() {
         : `راجع دين / تسديد من الموظف (${empName})${saved.notes ? ` - ${saved.notes}` : ''}`;
 
       if (saved.fundId && amount > 0) {
-        if (isPgConfigured()) {
-          await executePg(
-            `INSERT INTO fund_transactions (id, fund_id, type, amount, note, rep_name, created_at)
-             VALUES ($1,$2,$3,$4,$5,$6,$7)
-             ON CONFLICT (id) DO UPDATE SET amount = EXCLUDED.amount, note = EXCLUDED.note, type = EXCLUDED.type`,
-            [ftId, saved.fundId, ftType, amount, ftNote, saved.repName || 'الإدارة', saved.createdAt]
-          ).catch(() => {});
-        }
+        await execPgWrite(
+          `INSERT INTO fund_transactions (id, fund_id, type, amount, note, rep_name, created_at)
+           VALUES ($1,$2,$3,$4,$5,$6,$7)
+           ON CONFLICT (id) DO UPDATE SET amount = EXCLUDED.amount, note = EXCLUDED.note, type = EXCLUDED.type`,
+          [ftId, saved.fundId, ftType, amount, ftNote, saved.repName || 'الإدارة', saved.createdAt]
+        );
         fileDb.upsert("fund_transactions", {
           id: ftId,
           fundId: saved.fundId,
@@ -6665,11 +6707,11 @@ async function startServer() {
       const isLoan = (existing?.type || updates.type) === 'loan' || (existing?.type || updates.type) === 'debt';
       const fundId = updates.fundId || existing?.fundId;
 
-      fileDb.update("employee_transactions", id, updates);
-      await executePg(
-        `UPDATE employee_transactions SET amount = COALESCE($1, amount), notes = COALESCE($2, notes) WHERE id = $3`,
-        [updates.amount, updates.notes || updates.note, id]
+      await execPgWrite(
+        `UPDATE employee_transactions SET amount = COALESCE($1, amount), notes = COALESCE($2, notes), note = COALESCE($2, note) WHERE id = $3`,
+        [updates.amount ?? null, updates.notes || updates.note || null, id]
       );
+      fileDb.update("employee_transactions", id, updates);
 
       // Adjust fund balance by diff
       if (fundId && diff !== 0) {
@@ -6683,7 +6725,7 @@ async function startServer() {
         : `راجع دين / تسديد من الموظف (${updates.employeeName || existing?.employeeName || 'الموظف'})${updates.notes ? ` - ${updates.notes}` : ''}`;
       fileDb.update<any>("fund_transactions", ftId, { amount: newAmount, note: ftNote } as any);
       if (isPgConfigured()) {
-        await executePg(`UPDATE fund_transactions SET amount = $1, note = $2 WHERE id = $3`, [newAmount, ftNote, ftId]).catch(() => {});
+        await execPgWrite(`UPDATE fund_transactions SET amount = $1, note = $2 WHERE id = $3`, [newAmount, ftNote, ftId]);
       }
 
       bumpSyncVersion();
@@ -6784,7 +6826,7 @@ async function startServer() {
     try {
       const pc = req.body;
       const id = pc.id || `conflict_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
-      const saved = fileDb.upsert("payment_conflicts", {
+      const conflictPayload = {
         id,
         contractId: pc.contractId || '',
         customerName: pc.customerName || '',
@@ -6800,9 +6842,9 @@ async function startServer() {
         resolvedBy: pc.resolvedBy || null,
         resolvedAt: pc.resolvedAt || null,
         resolutionNote: pc.resolutionNote || null
-      });
+      };
 
-      await executePg(
+      await execPgWrite(
         `INSERT INTO payment_conflicts (id, contract_id, customer_name, attempted_amount, actual_remaining_balance, excess_amount, accepted_amount, rep_name, note, payment_date, created_at, status, resolved_by, resolved_at, resolution_note)
          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)
          ON CONFLICT (id) DO UPDATE SET
@@ -6812,10 +6854,9 @@ async function startServer() {
            resolved_by = EXCLUDED.resolved_by,
            resolved_at = EXCLUDED.resolved_at,
            resolution_note = EXCLUDED.resolution_note`,
-        [id, saved.contractId, saved.customerName, saved.attemptedAmount, saved.actualRemainingBalance, saved.excessAmount, saved.acceptedAmount, saved.repName, saved.note, saved.paymentDate, saved.createdAt, saved.status, saved.resolvedBy, saved.resolvedAt, saved.resolutionNote]
-      ).catch((err) => {
-        console.warn("Postgres insert payment_conflict warning:", err?.message || err);
-      });
+        [id, conflictPayload.contractId, conflictPayload.customerName, conflictPayload.attemptedAmount, conflictPayload.actualRemainingBalance, conflictPayload.excessAmount, conflictPayload.acceptedAmount, conflictPayload.repName, conflictPayload.note, conflictPayload.paymentDate, conflictPayload.createdAt, conflictPayload.status, conflictPayload.resolvedBy, conflictPayload.resolvedAt, conflictPayload.resolutionNote]
+      );
+      const saved = fileDb.upsert("payment_conflicts", conflictPayload);
 
       bumpSyncVersion();
       if (saved.status === 'resolved') {
@@ -6855,8 +6896,7 @@ async function startServer() {
     try {
       const { id } = req.params;
       const updates = req.body || {};
-      fileDb.update("payment_conflicts", id, updates);
-      await executePg(
+      await execPgWrite(
         `UPDATE payment_conflicts SET
            status = COALESCE($1, status),
            resolved_by = COALESCE($2, resolved_by),
@@ -6874,9 +6914,8 @@ async function startServer() {
           updates.excessAmount !== undefined ? Number(updates.excessAmount) : null,
           id
         ]
-      ).catch((err) => {
-        console.warn("Postgres update payment_conflict warning:", err?.message || err);
-      });
+      );
+      fileDb.update("payment_conflicts", id, updates);
       bumpSyncVersion();
 
       if (updates.status === 'resolved') {
@@ -6956,78 +6995,75 @@ async function startServer() {
       const appt = req.body || {};
       const id = appt.id || `appt_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
       const cAt = appt.createdAt || new Date().toISOString();
+
+      if (isPgConfigured()) {
+        const query = `
+          INSERT INTO appointments (
+            id, contract_id, customer_name, customer_phone, customer_address,
+            list_id, list_name, appointment_type, recurring_day, recurring_day_name,
+            recurring_day_of_month, recurring_month_day_name, appointment_date,
+            appointment_time, due_date, due_time, title, notes, note, status,
+            created_by_name, created_by_rep_name, created_by_rep_id, created_at
+          ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24)
+          ON CONFLICT (id) DO UPDATE SET
+            contract_id = EXCLUDED.contract_id,
+            customer_name = EXCLUDED.customer_name,
+            customer_phone = EXCLUDED.customer_phone,
+            customer_address = EXCLUDED.customer_address,
+            list_id = EXCLUDED.list_id,
+            list_name = EXCLUDED.list_name,
+            appointment_type = EXCLUDED.appointment_type,
+            recurring_day = EXCLUDED.recurring_day,
+            recurring_day_name = EXCLUDED.recurring_day_name,
+            recurring_day_of_month = EXCLUDED.recurring_day_of_month,
+            recurring_month_day_name = EXCLUDED.recurring_month_day_name,
+            appointment_date = EXCLUDED.appointment_date,
+            appointment_time = EXCLUDED.appointment_time,
+            due_date = EXCLUDED.due_date,
+            due_time = EXCLUDED.due_time,
+            title = EXCLUDED.title,
+            notes = EXCLUDED.notes,
+            note = EXCLUDED.note,
+            status = EXCLUDED.status,
+            created_by_name = EXCLUDED.created_by_name,
+            created_by_rep_name = EXCLUDED.created_by_rep_name,
+            created_by_rep_id = EXCLUDED.created_by_rep_id
+        `;
+        const vals = [
+          id,
+          appt.contractId || appt.contract_id || null,
+          appt.customerName || appt.customer_name || '',
+          appt.customerPhone || appt.customer_phone || '',
+          appt.customerAddress || appt.customer_address || '',
+          appt.listId || appt.list_id || null,
+          appt.listName || appt.list_name || '',
+          appt.appointmentType || appt.appointment_type || 'specific_date',
+          appt.recurringDay != null ? Number(appt.recurringDay) : (appt.recurring_day != null ? Number(appt.recurring_day) : null),
+          appt.recurringDayName || appt.recurring_day_name || '',
+          appt.recurringDayOfMonth != null ? Number(appt.recurringDayOfMonth) : (appt.recurring_day_of_month != null ? Number(appt.recurring_day_of_month) : null),
+          appt.recurringMonthDayName || appt.recurring_month_day_name || '',
+          appt.appointmentDate || appt.appointment_date || '',
+          appt.appointmentTime || appt.appointment_time || '',
+          appt.dueDate || appt.due_date || '',
+          appt.dueTime || appt.due_time || '',
+          appt.title || '',
+          appt.notes || appt.note || '',
+          appt.note || appt.notes || '',
+          appt.status || 'pending',
+          appt.createdByName || appt.created_by_name || '',
+          appt.createdByRepName || appt.created_by_rep_name || '',
+          appt.createdByRepId || appt.created_by_rep_id || '',
+          cAt
+        ];
+        await execPgWrite(query, vals);
+        await execPgWrite("DELETE FROM deleted_records WHERE record_id = $1", [id]).catch(() => {});
+      }
+
       const saved = fileDb.upsert("appointments", {
         ...appt,
         id,
         createdAt: cAt,
       });
-
-      if (isPgConfigured()) {
-        try {
-          const query = `
-            INSERT INTO appointments (
-              id, contract_id, customer_name, customer_phone, customer_address,
-              list_id, list_name, appointment_type, recurring_day, recurring_day_name,
-              recurring_day_of_month, recurring_month_day_name, appointment_date,
-              appointment_time, due_date, due_time, title, notes, note, status,
-              created_by_name, created_by_rep_name, created_by_rep_id, created_at
-            ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24)
-            ON CONFLICT (id) DO UPDATE SET
-              contract_id = EXCLUDED.contract_id,
-              customer_name = EXCLUDED.customer_name,
-              customer_phone = EXCLUDED.customer_phone,
-              customer_address = EXCLUDED.customer_address,
-              list_id = EXCLUDED.list_id,
-              list_name = EXCLUDED.list_name,
-              appointment_type = EXCLUDED.appointment_type,
-              recurring_day = EXCLUDED.recurring_day,
-              recurring_day_name = EXCLUDED.recurring_day_name,
-              recurring_day_of_month = EXCLUDED.recurring_day_of_month,
-              recurring_month_day_name = EXCLUDED.recurring_month_day_name,
-              appointment_date = EXCLUDED.appointment_date,
-              appointment_time = EXCLUDED.appointment_time,
-              due_date = EXCLUDED.due_date,
-              due_time = EXCLUDED.due_time,
-              title = EXCLUDED.title,
-              notes = EXCLUDED.notes,
-              note = EXCLUDED.note,
-              status = EXCLUDED.status,
-              created_by_name = EXCLUDED.created_by_name,
-              created_by_rep_name = EXCLUDED.created_by_rep_name,
-              created_by_rep_id = EXCLUDED.created_by_rep_id
-          `;
-          const vals = [
-            id,
-            appt.contractId || appt.contract_id || null,
-            appt.customerName || appt.customer_name || '',
-            appt.customerPhone || appt.customer_phone || '',
-            appt.customerAddress || appt.customer_address || '',
-            appt.listId || appt.list_id || null,
-            appt.listName || appt.list_name || '',
-            appt.appointmentType || appt.appointment_type || 'specific_date',
-            appt.recurringDay != null ? Number(appt.recurringDay) : (appt.recurring_day != null ? Number(appt.recurring_day) : null),
-            appt.recurringDayName || appt.recurring_day_name || '',
-            appt.recurringDayOfMonth != null ? Number(appt.recurringDayOfMonth) : (appt.recurring_day_of_month != null ? Number(appt.recurring_day_of_month) : null),
-            appt.recurringMonthDayName || appt.recurring_month_day_name || '',
-            appt.appointmentDate || appt.appointment_date || '',
-            appt.appointmentTime || appt.appointment_time || '',
-            appt.dueDate || appt.due_date || '',
-            appt.dueTime || appt.due_time || '',
-            appt.title || '',
-            appt.notes || appt.note || '',
-            appt.note || appt.notes || '',
-            appt.status || 'pending',
-            appt.createdByName || appt.created_by_name || '',
-            appt.createdByRepName || appt.created_by_rep_name || '',
-            appt.createdByRepId || appt.created_by_rep_id || '',
-            cAt
-          ];
-          await executePg(query, vals);
-          await executePg("DELETE FROM deleted_records WHERE record_id = $1", [id]).catch(() => {});
-        } catch (pgErr) {
-          console.warn("PostgreSQL save appointment warning:", pgErr);
-        }
-      }
 
       bumpSyncVersion();
       broadcastPushNotification({
@@ -7047,71 +7083,67 @@ async function startServer() {
     try {
       const { id } = req.params;
       const updates = req.body || {};
-      const updated = fileDb.update("appointments", id, updates);
 
       if (isPgConfigured()) {
-        try {
-          const fieldMap: Record<string, string> = {
-            contractId: 'contract_id',
-            contract_id: 'contract_id',
-            customerName: 'customer_name',
-            customer_name: 'customer_name',
-            customerPhone: 'customer_phone',
-            customer_phone: 'customer_phone',
-            customerAddress: 'customer_address',
-            customer_address: 'customer_address',
-            listId: 'list_id',
-            list_id: 'list_id',
-            listName: 'list_name',
-            list_name: 'list_name',
-            appointmentType: 'appointment_type',
-            appointment_type: 'appointment_type',
-            recurringDay: 'recurring_day',
-            recurring_day: 'recurring_day',
-            recurringDayName: 'recurring_day_name',
-            recurring_day_name: 'recurring_day_name',
-            recurringDayOfMonth: 'recurring_day_of_month',
-            recurring_day_of_month: 'recurring_day_of_month',
-            recurringMonthDayName: 'recurring_month_day_name',
-            recurring_month_day_name: 'recurring_month_day_name',
-            appointmentDate: 'appointment_date',
-            appointment_date: 'appointment_date',
-            appointmentTime: 'appointment_time',
-            appointment_time: 'appointment_time',
-            dueDate: 'due_date',
-            due_date: 'due_date',
-            dueTime: 'due_time',
-            due_time: 'due_time',
-            title: 'title',
-            notes: 'notes',
-            note: 'note',
-            status: 'status',
-          };
+        const fieldMap: Record<string, string> = {
+          contractId: 'contract_id',
+          contract_id: 'contract_id',
+          customerName: 'customer_name',
+          customer_name: 'customer_name',
+          customerPhone: 'customer_phone',
+          customer_phone: 'customer_phone',
+          customerAddress: 'customer_address',
+          customer_address: 'customer_address',
+          listId: 'list_id',
+          list_id: 'list_id',
+          listName: 'list_name',
+          list_name: 'list_name',
+          appointmentType: 'appointment_type',
+          appointment_type: 'appointment_type',
+          recurringDay: 'recurring_day',
+          recurring_day: 'recurring_day',
+          recurringDayName: 'recurring_day_name',
+          recurring_day_name: 'recurring_day_name',
+          recurringDayOfMonth: 'recurring_day_of_month',
+          recurring_day_of_month: 'recurring_day_of_month',
+          recurringMonthDayName: 'recurring_month_day_name',
+          recurring_month_day_name: 'recurring_month_day_name',
+          appointmentDate: 'appointment_date',
+          appointment_date: 'appointment_date',
+          appointmentTime: 'appointment_time',
+          appointment_time: 'appointment_time',
+          dueDate: 'due_date',
+          due_date: 'due_date',
+          dueTime: 'due_time',
+          due_time: 'due_time',
+          title: 'title',
+          notes: 'notes',
+          note: 'note',
+          status: 'status',
+        };
 
-          const setClauses: string[] = [];
-          const values: any[] = [];
-          let idx = 1;
-          const addedCols = new Set<string>();
+        const setClauses: string[] = [];
+        const values: any[] = [];
+        let idx = 1;
+        const addedCols = new Set<string>();
 
-          for (const [k, v] of Object.entries(updates)) {
-            if (k === 'id') continue;
-            const col = fieldMap[k];
-            if (col && !addedCols.has(col)) {
-              addedCols.add(col);
-              setClauses.push(`${col} = $${idx++}`);
-              values.push(v);
-            }
+        for (const [k, v] of Object.entries(updates)) {
+          if (k === 'id') continue;
+          const col = fieldMap[k];
+          if (col && !addedCols.has(col)) {
+            addedCols.add(col);
+            setClauses.push(`${col} = $${idx++}`);
+            values.push(v);
           }
+        }
 
-          if (setClauses.length > 0) {
-            values.push(id);
-            await executePg(`UPDATE appointments SET ${setClauses.join(', ')} WHERE id = $${idx}`, values);
-          }
-        } catch (pgErr) {
-          console.warn("PostgreSQL update appointment warning:", pgErr);
+        if (setClauses.length > 0) {
+          values.push(id);
+          await execPgWrite(`UPDATE appointments SET ${setClauses.join(', ')} WHERE id = $${idx}`, values);
         }
       }
 
+      const updated = fileDb.update("appointments", id, updates);
       bumpSyncVersion();
       res.json({ success: true, appointment: updated });
     } catch (err: any) {
@@ -7875,7 +7907,6 @@ async function startServer() {
           };
 
           const alreadyExistedContract = (fileDb.get<any>("contracts") || []).some((x: any) => x.id === payload.id);
-          fileDb.upsert("contracts", contractObj);
 
           await ensureLocationSchemaInPg();
           const vals = [
@@ -7887,7 +7918,7 @@ async function startServer() {
             cAt, compAt, upAt, isEd,
             lat, lng, locAddr, locUpAt, locClrAt
           ];
-          await executePg(
+          await execPgWrite(
             `INSERT INTO sales (id, record_number, customer_name, customer_phone, customer_address, item_id, item_name, item_quantity, purchase_price, list_id, list_name, total_price, advance_payment, remaining_balance, daily_installment, start_date, notes, status, last_payment_date, total_paid, rep_name, created_at, completed_at, updated_at, is_edited, latitude, longitude, location_address, location_updated_at, location_cleared_at)
              VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30)
              ON CONFLICT (id) DO UPDATE SET
@@ -7920,7 +7951,8 @@ async function startServer() {
                location_updated_at=CASE WHEN EXCLUDED.latitude IS NOT NULL THEN EXCLUDED.location_updated_at WHEN EXCLUDED.location_cleared_at IS NOT NULL THEN NULL ELSE sales.location_updated_at END,
                location_cleared_at=CASE WHEN EXCLUDED.latitude IS NOT NULL THEN NULL WHEN EXCLUDED.location_cleared_at IS NOT NULL THEN EXCLUDED.location_cleared_at ELSE sales.location_cleared_at END`,
             vals
-          ).catch((err) => console.warn("Error upserting contract in sync:", err));
+          );
+          fileDb.upsert("contracts", contractObj);
           await upsertCustomerFromSaleInPg(contractObj).catch(() => {});
           if (!skipBalanceRecalc) {
             await resequenceRecordNumbersInPgAndFileDb();
@@ -7976,7 +8008,6 @@ async function startServer() {
             delete normalizedPayload.location_cleared_at;
           }
 
-          fileDb.update("contracts", payload.id, normalizedPayload);
           const fields: string[] = [];
           const vals: any[] = [];
           let idx = 1;
@@ -8046,13 +8077,14 @@ async function startServer() {
           }
           if (fields.length > 0) {
             vals.push(payload.id);
-            const updRows = await executePg(`UPDATE sales SET ${fields.join(", ")} WHERE id = $${idx} RETURNING *`, vals).catch(() => null);
-            if (isPgConfigured() && Array.isArray(updRows) && updRows.length === 0) {
+            const updRows = await execPgWrite(`UPDATE sales SET ${fields.join(", ")} WHERE id = $${idx} RETURNING *`, vals);
+            if (updRows !== null && Array.isArray(updRows) && updRows.length === 0) {
               // If the contract was created and edited offline before syncing CREATE_CONTRACT, ensure it is inserted
-              await processSingleSyncAction({ type: 'CREATE_CONTRACT', payload: normalizedPayload }, skipBalanceRecalc);
+              return await processSingleSyncAction({ type: 'CREATE_CONTRACT', payload: normalizedPayload }, skipBalanceRecalc);
             }
+            fileDb.update("contracts", payload.id, normalizedPayload);
             if (hasLocUpdate) {
-              await executePg(`
+              await execPgWrite(`
                 UPDATE customers
                 SET latitude = $1,
                     longitude = $2,
@@ -8084,7 +8116,7 @@ async function startServer() {
               if (custChanged) fileDb.setAll("customers", allCusts);
 
               if (isClearingLoc) {
-                await executePg(`
+                await execPgWrite(`
                   UPDATE payments
                   SET latitude = NULL, longitude = NULL
                   WHERE contract_id = $1
@@ -8110,6 +8142,8 @@ async function startServer() {
             if (updatedRow) {
               await upsertCustomerFromSaleInPg(updatedRow).catch(() => {});
             }
+          } else {
+            fileDb.update("contracts", payload.id, normalizedPayload);
           }
           if (
             !skipBalanceRecalc &&
@@ -8124,7 +8158,7 @@ async function startServer() {
         case 'DELETE_CONTRACT': {
           const id = typeof payload === 'string' ? payload : payload?.id;
           if (!id) return true;
-          await executePg(`INSERT INTO deleted_records (record_id, table_name) VALUES ($1, 'sales'), ($1, 'contracts') ON CONFLICT (record_id) DO NOTHING`, [id]).catch(() => {});
+          await execPgWrite(`INSERT INTO deleted_records (record_id, table_name) VALUES ($1, 'sales'), ($1, 'contracts') ON CONFLICT (record_id) DO NOTHING`, [id]);
 
           const contractDetails = await executePg(
             `SELECT customer_id, customer_name FROM sales WHERE id = $1 UNION SELECT customer_id, customer_name FROM contracts WHERE id = $1`,
@@ -8135,7 +8169,7 @@ async function startServer() {
           if (Array.isArray(relPayments) && relPayments.length > 0) {
             for (const rp of relPayments) {
               if (rp?.id) {
-                await executePg(`INSERT INTO deleted_records (record_id, table_name) VALUES ($1, 'payments') ON CONFLICT (record_id) DO NOTHING`, [rp.id]).catch(() => {});
+                await execPgWrite(`INSERT INTO deleted_records (record_id, table_name) VALUES ($1, 'payments') ON CONFLICT (record_id) DO NOTHING`, [rp.id]);
                 const amt = Number(rp.amount_paid ?? rp.amount) || 0;
                 const targetFundId = await resolveFundIdForPayment(rp.fund_id, id, rp.customer_name);
                 if (targetFundId && amt > 0) {
@@ -8144,12 +8178,12 @@ async function startServer() {
               }
             }
           }
+          await execPgWrite(`DELETE FROM sales WHERE id = $1`, [id]);
+          await execPgWrite(`DELETE FROM contracts WHERE id = $1`, [id]);
+          await execPgWrite(`DELETE FROM payments WHERE contract_id = $1`, [id]);
           fileDb.delete("contracts", id);
           const allPay = fileDb.get("payments") || [];
           fileDb.setAll("payments", allPay.filter((p: any) => p.contractId !== id));
-          await executePg(`DELETE FROM sales WHERE id = $1`, [id]).catch(() => {});
-          await executePg(`DELETE FROM contracts WHERE id = $1`, [id]).catch(() => {});
-          await executePg(`DELETE FROM payments WHERE contract_id = $1`, [id]).catch(() => {});
 
           if (Array.isArray(contractDetails) && contractDetails.length > 0) {
             for (const cd of contractDetails) {
@@ -8165,8 +8199,8 @@ async function startServer() {
 
               if (!hasOtherContracts || hasOtherContracts.length === 0) {
                 if (custId) {
-                  await executePg(`INSERT INTO deleted_records (record_id, table_name) VALUES ($1, 'customers') ON CONFLICT (record_id) DO NOTHING`, [custId]).catch(() => {});
-                  await executePg(`DELETE FROM customers WHERE id = $1`, [custId]).catch(() => {});
+                  await execPgWrite(`INSERT INTO deleted_records (record_id, table_name) VALUES ($1, 'customers') ON CONFLICT (record_id) DO NOTHING`, [custId]);
+                  await execPgWrite(`DELETE FROM customers WHERE id = $1`, [custId]);
                   fileDb.delete("customers", custId);
                 }
                 if (custName) {
@@ -8176,14 +8210,14 @@ async function startServer() {
                   ).catch(() => []);
                   for (const mc of (matchingCusts || [])) {
                     if (mc?.id) {
-                      await executePg(`INSERT INTO deleted_records (record_id, table_name) VALUES ($1, 'customers') ON CONFLICT (record_id) DO NOTHING`, [mc.id]).catch(() => {});
+                      await execPgWrite(`INSERT INTO deleted_records (record_id, table_name) VALUES ($1, 'customers') ON CONFLICT (record_id) DO NOTHING`, [mc.id]);
                       fileDb.delete("customers", mc.id);
                     }
                   }
-                  await executePg(
+                  await execPgWrite(
                     `DELETE FROM customers WHERE ${pgNormName('name')} = ${pgNormName('$1')}`,
                     [custName]
-                  ).catch(() => {});
+                  );
                 }
               }
             }
@@ -8201,12 +8235,12 @@ async function startServer() {
         case 'DELETE_CUSTOMER': {
           const id = typeof payload === 'string' ? payload : payload?.id;
           if (!id) return true;
-          await executePg(`INSERT INTO deleted_records (record_id, table_name) VALUES ($1, 'customers') ON CONFLICT (record_id) DO NOTHING`, [id]).catch(() => {});
+          await execPgWrite(`INSERT INTO deleted_records (record_id, table_name) VALUES ($1, 'customers') ON CONFLICT (record_id) DO NOTHING`, [id]);
           const custRows = await executePg(`SELECT id, name FROM customers WHERE id = $1`, [id]).catch(() => []);
           const custName = custRows?.[0]?.name;
-          await executePg(`DELETE FROM customers WHERE id = $1`, [id]).catch(() => {});
+          await execPgWrite(`DELETE FROM customers WHERE id = $1`, [id]);
           if (custName) {
-            await executePg(`DELETE FROM customers WHERE name = $1`, [custName]).catch(() => {});
+            await execPgWrite(`DELETE FROM customers WHERE name = $1`, [custName]);
           }
           fileDb.delete("customers", id);
 
@@ -8220,13 +8254,13 @@ async function startServer() {
           if (Array.isArray(relSales) && relSales.length > 0) {
             for (const s of relSales) {
               if (s?.id) {
-                await executePg(`INSERT INTO deleted_records (record_id, table_name) VALUES ($1, 'sales'), ($1, 'contracts') ON CONFLICT (record_id) DO NOTHING`, [s.id]).catch(() => {});
-                await executePg(`DELETE FROM sales WHERE id = $1`, [s.id]).catch(() => {});
-                await executePg(`DELETE FROM contracts WHERE id = $1`, [s.id]).catch(() => {});
+                await execPgWrite(`INSERT INTO deleted_records (record_id, table_name) VALUES ($1, 'sales'), ($1, 'contracts') ON CONFLICT (record_id) DO NOTHING`, [s.id]);
+                await execPgWrite(`DELETE FROM sales WHERE id = $1`, [s.id]);
+                await execPgWrite(`DELETE FROM contracts WHERE id = $1`, [s.id]);
                 const relPayments = await executePg(`SELECT id, fund_id, amount, amount_paid, customer_name, rep_name, payment_date FROM payments WHERE contract_id = $1`, [s.id]).catch(() => []);
                 for (const rp of relPayments) {
                   if (rp?.id) {
-                    await executePg(`INSERT INTO deleted_records (record_id, table_name) VALUES ($1, 'payments') ON CONFLICT (record_id) DO NOTHING`, [rp.id]).catch(() => {});
+                    await execPgWrite(`INSERT INTO deleted_records (record_id, table_name) VALUES ($1, 'payments') ON CONFLICT (record_id) DO NOTHING`, [rp.id]);
                     const amt = Number(rp.amount_paid ?? rp.amount) || 0;
                     const targetFundId = await resolveFundIdForPayment(rp.fund_id, s.id, rp.customer_name);
                     if (targetFundId && amt > 0) {
@@ -8234,7 +8268,7 @@ async function startServer() {
                     }
                   }
                 }
-                await executePg(`DELETE FROM payments WHERE contract_id = $1`, [s.id]).catch(() => {});
+                await execPgWrite(`DELETE FROM payments WHERE contract_id = $1`, [s.id]);
                 fileDb.delete("contracts", s.id);
               }
             }
@@ -8266,7 +8300,7 @@ async function startServer() {
           const pLng = payload.longitude != null ? Number(payload.longitude) : null;
 
           const alreadyExistedPayment = (fileDb.get<any>("payments") || []).some((x: any) => x.id === payload.id);
-          const saved = fileDb.upsert("payments", {
+          const paymentRecord = {
             ...payload,
             id: payload.id,
             contractId: cId,
@@ -8281,9 +8315,10 @@ async function startServer() {
             longitude: pLng != null ? pLng : undefined,
             createdAt: cAt,
             isEdited: isEd,
-          });
+          };
 
-          await executePg(
+          await execPgWrite(`DELETE FROM deleted_records WHERE record_id = $1`, [payload.id]).catch(() => {});
+          await execPgWrite(
             `INSERT INTO payments (id, contract_id, customer_name, amount, amount_paid, payment_date, note, rep_name, fund_id, created_at, is_edited, latitude, longitude)
              VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
              ON CONFLICT (id) DO UPDATE SET
@@ -8298,8 +8333,9 @@ async function startServer() {
                is_edited = EXCLUDED.is_edited,
                latitude = COALESCE(EXCLUDED.latitude, payments.latitude),
                longitude = COALESCE(EXCLUDED.longitude, payments.longitude)`,
-            [saved.id, cId, cName, amt, amt, pDate, pNote, rName, resolvedFundId, cAt, isEd, pLat, pLng]
-          ).catch((err) => console.warn("Error upserting payment in sync:", err));
+            [paymentRecord.id, cId, cName, amt, amt, pDate, pNote, rName, resolvedFundId, cAt, isEd, pLat, pLng]
+          );
+          const saved = fileDb.upsert("payments", paymentRecord);
 
           if (cId && pLat != null && pLng != null && !isNaN(pLat) && !isNaN(pLng) && pLat !== 0 && pLng !== 0) {
             await ensureLocationSchemaInPg();
@@ -8383,17 +8419,7 @@ async function startServer() {
           const nextIsEdited = payload.isEdited ?? payload.is_edited ?? true;
           const nextUpdatedAt = payload.updatedAt ?? payload.updated_at ?? new Date().toISOString();
 
-          fileDb.update("payments", payload.id, {
-            ...payload,
-            amount: amt,
-            amountPaid: amt,
-            fundId: resolvedFundId || payload.fundId,
-            ...(pDate ? { paymentDate: pDate } : {}),
-            ...(nextCreatedAt ? { createdAt: nextCreatedAt } : {}),
-            isEdited: nextIsEdited,
-            updatedAt: nextUpdatedAt,
-          });
-          await executePg(
+          const updPayRows = await execPgWrite(
             `UPDATE payments
              SET amount = COALESCE($1, amount),
                  amount_paid = COALESCE($1, amount_paid),
@@ -8404,7 +8430,8 @@ async function startServer() {
                  created_at = COALESCE($6, created_at),
                  is_edited = COALESCE($7, is_edited),
                  updated_at = COALESCE($8, updated_at)
-             WHERE id = $9`,
+             WHERE id = $9
+             RETURNING id`,
             [
               amt,
               payload.note ?? payload.notes ?? null,
@@ -8416,7 +8443,20 @@ async function startServer() {
               nextUpdatedAt,
               payload.id,
             ]
-          ).catch((err) => console.warn("Error updating payment in sync:", err));
+          );
+          if (updPayRows !== null && Array.isArray(updPayRows) && updPayRows.length === 0 && amt > 0) {
+            return await processSingleSyncAction({ type: 'CREATE_PAYMENT', payload: { ...existingPayment, ...payload, amount: amt, amountPaid: amt, fundId: resolvedFundId || payload.fundId } }, skipBalanceRecalc);
+          }
+          fileDb.update("payments", payload.id, {
+            ...payload,
+            amount: amt,
+            amountPaid: amt,
+            fundId: resolvedFundId || payload.fundId,
+            ...(pDate ? { paymentDate: pDate } : {}),
+            ...(nextCreatedAt ? { createdAt: nextCreatedAt } : {}),
+            isEdited: nextIsEdited,
+            updatedAt: nextUpdatedAt,
+          });
           if (cId && !skipBalanceRecalc) {
             await syncContractBalancesInPgAndFileDb([cId]).catch(() => {});
           }
@@ -8450,9 +8490,9 @@ async function startServer() {
             );
           }
 
-          await executePg(`INSERT INTO deleted_records (record_id, table_name) VALUES ($1, 'payments') ON CONFLICT (record_id) DO NOTHING`, [id]).catch(() => {});
+          await execPgWrite(`INSERT INTO deleted_records (record_id, table_name) VALUES ($1, 'payments') ON CONFLICT (record_id) DO NOTHING`, [id]);
+          await execPgWrite(`DELETE FROM payments WHERE id = $1`, [id]);
           fileDb.delete("payments", id);
-          await executePg(`DELETE FROM payments WHERE id = $1`, [id]).catch(() => {});
 
           if (contractId) {
             await syncContractBalancesInPgAndFileDb([contractId]);
@@ -8468,26 +8508,26 @@ async function startServer() {
           const items = fileDb.get<any>("inventory_items");
           const existing = items.find((i: any) => i.id === payload.id) || {};
           const merged = { ...existing, ...payload };
-          const saved = fileDb.upsert("inventory_items", merged);
-          const itemName = saved.name && saved.name.trim() ? saved.name : (merged.name && merged.name.trim() ? merged.name : 'مادة');
-          await executePg(
+          const itemName = merged.name && merged.name.trim() ? merged.name : 'مادة';
+          await execPgWrite(
             `INSERT INTO inventory_items (id, name, price, purchase_price, quantity, daily_installment, category, created_at)
              VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
              ON CONFLICT (id) DO UPDATE SET
                name = EXCLUDED.name, price = EXCLUDED.price, purchase_price = EXCLUDED.purchase_price,
                quantity = EXCLUDED.quantity, daily_installment = EXCLUDED.daily_installment, category = EXCLUDED.category`,
-            [saved.id, itemName, saved.price ?? 0, saved.purchasePrice ?? 0, saved.quantity ?? 0, saved.dailyInstallment ?? 0, saved.category || '', saved.createdAt || new Date().toISOString()]
-          ).catch((err) => console.warn("Error upserting inventory in sync:", err));
+            [merged.id, itemName, merged.price ?? 0, merged.purchasePrice ?? 0, merged.quantity ?? 0, merged.dailyInstallment ?? 0, merged.category || '', merged.createdAt || new Date().toISOString()]
+          );
+          fileDb.upsert("inventory_items", merged);
           return true;
         }
 
         case 'DELETE_INVENTORY': {
           const id = typeof payload === 'string' ? payload : payload?.id;
           if (!id) return true;
-          await executePg(`INSERT INTO deleted_records (record_id, table_name) VALUES ($1, 'inventory') ON CONFLICT (record_id) DO NOTHING`, [id]).catch(() => {});
+          await execPgWrite(`INSERT INTO deleted_records (record_id, table_name) VALUES ($1, 'inventory') ON CONFLICT (record_id) DO NOTHING`, [id]);
+          await execPgWrite(`DELETE FROM inventory_items WHERE id = $1`, [id]);
+          await execPgWrite(`DELETE FROM inventory WHERE id = $1`, [id]).catch(() => {});
           fileDb.delete("inventory_items", id);
-          await executePg(`DELETE FROM inventory_items WHERE id = $1`, [id]).catch(() => {});
-          await executePg(`DELETE FROM inventory WHERE id = $1`, [id]).catch(() => {});
           return true;
         }
 
@@ -8506,47 +8546,46 @@ async function startServer() {
           }
           const merged = existing ? { ...existing, ...payload } : payload;
           const repName = merged.name || payload.name || existing?.name || payload.repName || id || 'مندوب';
-          const saved = fileDb.upsert("reps", { ...merged, name: repName });
+          const repPayload = { ...merged, name: repName };
 
-          if (isPgConfigured()) {
-            await executePg(
-              `INSERT INTO reps (id, name, phone, code, role, can_edit, can_delete, can_move_customer, can_sell, allowed_list_ids, avatar_url)
-               VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
-               ON CONFLICT (id) DO UPDATE SET
-                 name = COALESCE(NULLIF(EXCLUDED.name, ''), reps.name),
-                 phone = COALESCE(NULLIF(EXCLUDED.phone, ''), reps.phone),
-                 code = COALESCE(NULLIF(EXCLUDED.code, ''), reps.code),
-                 role = COALESCE(NULLIF(EXCLUDED.role, ''), reps.role),
-                 can_edit = COALESCE(EXCLUDED.can_edit, reps.can_edit),
-                 can_delete = COALESCE(EXCLUDED.can_delete, reps.can_delete),
-                 can_move_customer = COALESCE(EXCLUDED.can_move_customer, reps.can_move_customer),
-                 can_sell = COALESCE(EXCLUDED.can_sell, reps.can_sell),
-                 allowed_list_ids = COALESCE(EXCLUDED.allowed_list_ids, reps.allowed_list_ids),
-                 avatar_url = COALESCE(NULLIF(EXCLUDED.avatar_url, ''), reps.avatar_url)`,
-              [
-                saved.id,
-                repName,
-                saved.phone || '',
-                saved.code || '0000',
-                saved.role || existing?.role || '',
-                saved.canEdit !== false,
-                saved.canDelete !== false,
-                saved.canMoveCustomer !== false,
-                saved.canSell !== false,
-                Array.isArray(saved.allowedListIds) ? JSON.stringify(saved.allowedListIds) : (saved.allowedListIds || '["all"]'),
-                saved.avatarUrl || ''
-              ]
-            ).catch((err) => console.warn("Error upserting rep in PG sync:", err));
-          }
+          await execPgWrite(
+            `INSERT INTO reps (id, name, phone, code, role, can_edit, can_delete, can_move_customer, can_sell, allowed_list_ids, avatar_url)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
+             ON CONFLICT (id) DO UPDATE SET
+               name = COALESCE(NULLIF(EXCLUDED.name, ''), reps.name),
+               phone = COALESCE(NULLIF(EXCLUDED.phone, ''), reps.phone),
+               code = COALESCE(NULLIF(EXCLUDED.code, ''), reps.code),
+               role = COALESCE(NULLIF(EXCLUDED.role, ''), reps.role),
+               can_edit = COALESCE(EXCLUDED.can_edit, reps.can_edit),
+               can_delete = COALESCE(EXCLUDED.can_delete, reps.can_delete),
+               can_move_customer = COALESCE(EXCLUDED.can_move_customer, reps.can_move_customer),
+               can_sell = COALESCE(EXCLUDED.can_sell, reps.can_sell),
+               allowed_list_ids = COALESCE(EXCLUDED.allowed_list_ids, reps.allowed_list_ids),
+               avatar_url = COALESCE(NULLIF(EXCLUDED.avatar_url, ''), reps.avatar_url)`,
+            [
+              repPayload.id,
+              repName,
+              repPayload.phone || '',
+              repPayload.code || '0000',
+              repPayload.role || existing?.role || '',
+              repPayload.canEdit !== false,
+              repPayload.canDelete !== false,
+              repPayload.canMoveCustomer !== false,
+              repPayload.canSell !== false,
+              Array.isArray(repPayload.allowedListIds) ? JSON.stringify(repPayload.allowedListIds) : (repPayload.allowedListIds || '["all"]'),
+              repPayload.avatarUrl || ''
+            ]
+          );
+          fileDb.upsert("reps", repPayload);
           return true;
         }
 
         case 'DELETE_REP': {
           const id = typeof payload === 'string' ? payload : payload?.id;
           if (!id) return true;
-          await executePg(`INSERT INTO deleted_records (record_id, table_name) VALUES ($1, 'reps') ON CONFLICT (record_id) DO NOTHING`, [id]).catch(() => {});
+          await execPgWrite(`INSERT INTO deleted_records (record_id, table_name) VALUES ($1, 'reps') ON CONFLICT (record_id) DO NOTHING`, [id]);
+          await execPgWrite(`DELETE FROM reps WHERE id = $1`, [id]);
           fileDb.delete("reps", id);
-          await executePg(`DELETE FROM reps WHERE id = $1`, [id]).catch(() => {});
           return true;
         }
 
@@ -8565,7 +8604,18 @@ async function startServer() {
           const orderIndex = payload.orderIndex !== undefined || payload.order_index !== undefined
             ? Number(payload.orderIndex ?? payload.order_index)
             : undefined;
-          
+
+          await execPgWrite(
+            `INSERT INTO cash_funds (id, name, balance, description, order_index, created_at)
+             VALUES ($1,$2,$3,$4,$5,$6)
+             ON CONFLICT (id) DO UPDATE SET
+               name = EXCLUDED.name, 
+               balance = EXCLUDED.balance, 
+               description = EXCLUDED.description,
+               order_index = COALESCE(EXCLUDED.order_index, cash_funds.order_index)`,
+            [id, name, balance, description, orderIndex !== undefined ? orderIndex : null, createdAt]
+          );
+
           fileDb.upsert("cash_funds", {
             id,
             name,
@@ -8575,17 +8625,6 @@ async function startServer() {
             createdAt
           });
 
-          await executePg(
-            `INSERT INTO cash_funds (id, name, balance, description, order_index, created_at)
-             VALUES ($1,$2,$3,$4,$5,$6)
-             ON CONFLICT (id) DO UPDATE SET
-               name = EXCLUDED.name, 
-               balance = EXCLUDED.balance, 
-               description = EXCLUDED.description,
-               order_index = COALESCE(EXCLUDED.order_index, cash_funds.order_index)`,
-            [id, name, balance, description, orderIndex !== undefined ? orderIndex : null, createdAt]
-          ).catch(() => {});
-
           return true;
         }
 
@@ -8593,8 +8632,8 @@ async function startServer() {
           const orderedIds = payload?.orderedIds;
           if (Array.isArray(orderedIds)) {
             for (let i = 0; i < orderedIds.length; i++) {
+              await execPgWrite("UPDATE cash_funds SET order_index = $1 WHERE id = $2", [i, orderedIds[i]]);
               fileDb.update("cash_funds", orderedIds[i], { orderIndex: i } as any);
-              await executePg("UPDATE cash_funds SET order_index = $1 WHERE id = $2", [i, orderedIds[i]]).catch(() => {});
             }
           }
           return true;
@@ -8603,19 +8642,19 @@ async function startServer() {
         case 'DELETE_FUND': {
           const id = typeof payload === 'string' ? payload : payload?.id;
           if (!id) return true;
-          await executePg(`INSERT INTO deleted_records (record_id, table_name) VALUES ($1, 'cash_funds') ON CONFLICT (record_id) DO NOTHING`, [id]).catch(() => {});
+          await execPgWrite(`INSERT INTO deleted_records (record_id, table_name) VALUES ($1, 'cash_funds') ON CONFLICT (record_id) DO NOTHING`, [id]);
+          await execPgWrite(`DELETE FROM cash_funds WHERE id = $1`, [id]);
           fileDb.delete("cash_funds", id);
-          await executePg(`DELETE FROM cash_funds WHERE id = $1`, [id]).catch(() => {});
           const relTx = await executePg(`SELECT id FROM fund_transactions WHERE fund_id = $1 OR target_fund_id = $1`, [id]).catch(() => []);
           if (Array.isArray(relTx) && relTx.length > 0) {
             for (const tx of relTx) {
               if (tx?.id) {
-                await executePg(`INSERT INTO deleted_records (record_id, table_name) VALUES ($1, 'fund_transactions') ON CONFLICT (record_id) DO NOTHING`, [tx.id]).catch(() => {});
+                await execPgWrite(`INSERT INTO deleted_records (record_id, table_name) VALUES ($1, 'fund_transactions') ON CONFLICT (record_id) DO NOTHING`, [tx.id]);
                 fileDb.delete("fund_transactions", tx.id);
               }
             }
           }
-          await executePg(`DELETE FROM fund_transactions WHERE fund_id = $1 OR target_fund_id = $1`, [id]).catch(() => {});
+          await execPgWrite(`DELETE FROM fund_transactions WHERE fund_id = $1 OR target_fund_id = $1`, [id]);
           return true;
         }
 
@@ -8652,7 +8691,19 @@ async function startServer() {
 
           const receiptTemplate = payload.receiptTemplate || payload.receipt_template || merged.receiptTemplate || merged.receipt_template || 'template_1';
 
-          const saved = fileDb.upsert("customer_lists", {
+          await execPgWrite(
+            `INSERT INTO customer_lists (id, name, description, color, fund_id, order_index, receipt_template, created_at)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
+             ON CONFLICT (id) DO UPDATE SET
+               name = COALESCE(NULLIF(EXCLUDED.name, ''), customer_lists.name),
+               description = COALESCE(EXCLUDED.description, customer_lists.description),
+               color = COALESCE(EXCLUDED.color, customer_lists.color),
+               fund_id = COALESCE(EXCLUDED.fund_id, customer_lists.fund_id),
+               order_index = COALESCE(EXCLUDED.order_index, customer_lists.order_index),
+               receipt_template = COALESCE(EXCLUDED.receipt_template, customer_lists.receipt_template)`,
+            [id, listName, description, color, fundId, orderIndex !== undefined ? orderIndex : null, receiptTemplate, createdAt]
+          );
+          fileDb.upsert("customer_lists", {
             ...merged,
             id,
             name: listName,
@@ -8664,19 +8715,6 @@ async function startServer() {
             ...(orderIndex !== undefined ? { orderIndex } : {}),
             createdAt
           });
-
-          await executePg(
-            `INSERT INTO customer_lists (id, name, description, color, fund_id, order_index, receipt_template, created_at)
-             VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
-             ON CONFLICT (id) DO UPDATE SET
-               name = COALESCE(NULLIF(EXCLUDED.name, ''), customer_lists.name),
-               description = COALESCE(EXCLUDED.description, customer_lists.description),
-               color = COALESCE(EXCLUDED.color, customer_lists.color),
-               fund_id = COALESCE(EXCLUDED.fund_id, customer_lists.fund_id),
-               order_index = COALESCE(EXCLUDED.order_index, customer_lists.order_index),
-               receipt_template = COALESCE(EXCLUDED.receipt_template, customer_lists.receipt_template)`,
-            [id, listName, description, color, fundId, orderIndex !== undefined ? orderIndex : null, receiptTemplate, createdAt]
-          ).catch((err) => console.warn("Error upserting customer list in PG sync:", err));
           if (!skipBalanceRecalc) {
             await resequenceRecordNumbersInPgAndFileDb();
           }
@@ -8687,8 +8725,8 @@ async function startServer() {
           const orderedIds = payload?.orderedIds;
           if (Array.isArray(orderedIds)) {
             for (let i = 0; i < orderedIds.length; i++) {
+              await execPgWrite("UPDATE customer_lists SET order_index = $1 WHERE id = $2", [i, orderedIds[i]]);
               fileDb.update("customer_lists", orderedIds[i], { orderIndex: i } as any);
-              await executePg("UPDATE customer_lists SET order_index = $1 WHERE id = $2", [i, orderedIds[i]]).catch(() => {});
             }
             if (!skipBalanceRecalc) {
               await resequenceRecordNumbersInPgAndFileDb();
@@ -8700,9 +8738,9 @@ async function startServer() {
         case 'DELETE_CUSTOMER_LIST': {
           const id = typeof payload === 'string' ? payload : payload?.id;
           if (!id) return true;
-          await executePg(`INSERT INTO deleted_records (record_id, table_name) VALUES ($1, 'customer_lists') ON CONFLICT (record_id) DO NOTHING`, [id]).catch(() => {});
+          await execPgWrite(`INSERT INTO deleted_records (record_id, table_name) VALUES ($1, 'customer_lists') ON CONFLICT (record_id) DO NOTHING`, [id]);
+          await execPgWrite(`DELETE FROM customer_lists WHERE id = $1`, [id]);
           fileDb.delete("customer_lists", id);
-          await executePg(`DELETE FROM customer_lists WHERE id = $1`, [id]).catch(() => {});
           if (!skipBalanceRecalc) {
             await resequenceRecordNumbersInPgAndFileDb();
           }
@@ -8734,22 +8772,7 @@ async function startServer() {
           const repId = merged.repId || payload.repId || merged.rep_id || payload.rep_id || null;
           const createdAt = merged.createdAt || payload.createdAt || new Date().toISOString();
 
-          const saved = fileDb.upsert("employees", {
-            ...merged,
-            id,
-            name: empName,
-            phone,
-            jobTitle,
-            position,
-            salary,
-            debtBalance,
-            totalDebt,
-            isRep,
-            repId,
-            createdAt
-          });
-
-          await executePg(
+          await execPgWrite(
             `INSERT INTO employees (id, name, phone, job_title, position, salary, debt_balance, total_debt, is_rep, rep_id, created_at)
              VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
              ON CONFLICT (id) DO UPDATE SET
@@ -8763,26 +8786,40 @@ async function startServer() {
                is_rep = COALESCE(EXCLUDED.is_rep, employees.is_rep),
                rep_id = COALESCE(EXCLUDED.rep_id, employees.rep_id)`,
             [id, empName, phone, jobTitle, position, salary, debtBalance, totalDebt, isRep, repId, createdAt]
-          ).catch((err) => console.warn("Error upserting employee in PG sync:", err));
+          );
+          fileDb.upsert("employees", {
+            ...merged,
+            id,
+            name: empName,
+            phone,
+            jobTitle,
+            position,
+            salary,
+            debtBalance,
+            totalDebt,
+            isRep,
+            repId,
+            createdAt
+          });
           return true;
         }
 
         case 'DELETE_EMPLOYEE': {
           const id = typeof payload === 'string' ? payload : payload?.id;
           if (!id) return true;
-          await executePg(`INSERT INTO deleted_records (record_id, table_name) VALUES ($1, 'employees') ON CONFLICT (record_id) DO NOTHING`, [id]).catch(() => {});
+          await execPgWrite(`INSERT INTO deleted_records (record_id, table_name) VALUES ($1, 'employees') ON CONFLICT (record_id) DO NOTHING`, [id]);
+          await execPgWrite(`DELETE FROM employees WHERE id = $1`, [id]);
           fileDb.delete("employees", id);
-          await executePg(`DELETE FROM employees WHERE id = $1`, [id]).catch(() => {});
           const relTx = await executePg(`SELECT id FROM employee_transactions WHERE employee_id = $1`, [id]).catch(() => []);
           if (Array.isArray(relTx) && relTx.length > 0) {
             for (const tx of relTx) {
               if (tx?.id) {
-                await executePg(`INSERT INTO deleted_records (record_id, table_name) VALUES ($1, 'employee_transactions') ON CONFLICT (record_id) DO NOTHING`, [tx.id]).catch(() => {});
+                await execPgWrite(`INSERT INTO deleted_records (record_id, table_name) VALUES ($1, 'employee_transactions') ON CONFLICT (record_id) DO NOTHING`, [tx.id]);
                 fileDb.delete("employee_transactions", tx.id);
               }
             }
           }
-          await executePg(`DELETE FROM employee_transactions WHERE employee_id = $1`, [id]).catch(() => {});
+          await execPgWrite(`DELETE FROM employee_transactions WHERE employee_id = $1`, [id]);
           return true;
         }
 
@@ -8798,22 +8835,16 @@ async function startServer() {
           const repName = payload.repName || payload.rep_name || '';
           const createdAt = payload.createdAt || payload.created_at || new Date().toISOString();
 
-          let alreadyExists = false;
-          if (isPgConfigured()) {
-            const insertRes = await executePg(
-              `INSERT INTO fund_transactions (id, fund_id, target_fund_id, type, amount, note, rep_name, created_at)
-               VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
-               ON CONFLICT (id) DO NOTHING
-               RETURNING id`,
-              [id, fundId, targetFundId, type, amount, note, repName, createdAt]
-            ).catch(() => []);
-            if (!insertRes || insertRes.length === 0) {
-              alreadyExists = true;
-            }
-          } else {
-            if ((fileDb.get<any>("fund_transactions") || []).some((tx: any) => tx.id === id)) {
-              alreadyExists = true;
-            }
+          let alreadyExists = (fileDb.get<any>("fund_transactions") || []).some((tx: any) => tx.id === id);
+          const insertRes = await execPgWrite(
+            `INSERT INTO fund_transactions (id, fund_id, target_fund_id, type, amount, note, rep_name, created_at)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
+             ON CONFLICT (id) DO NOTHING
+             RETURNING id`,
+            [id, fundId, targetFundId, type, amount, note, repName, createdAt]
+          );
+          if (insertRes !== null) {
+            alreadyExists = insertRes.length === 0;
           }
 
           fileDb.upsert("fund_transactions", { id, fundId, targetFundId, type, amount, note, repName, createdAt });
@@ -8845,12 +8876,11 @@ async function startServer() {
           const targetFundId = payload.targetFundId || existing?.targetFundId || payload.target_fund_id;
           const note = payload.note !== undefined ? payload.note : (existing?.note || '');
 
-          fileDb.update("fund_transactions", id, { ...existing, ...payload, amount: newAmount, note });
-
-          await executePg(
+          await execPgWrite(
             `UPDATE fund_transactions SET amount = COALESCE($1, amount), note = COALESCE($2, note) WHERE id = $3`,
             [newAmount, note, id]
-          ).catch(() => {});
+          );
+          fileDb.update("fund_transactions", id, { ...existing, ...payload, amount: newAmount, note });
 
           if (diff !== 0 && !skipBalanceRecalc) {
             if (type === 'transfer') {
@@ -8888,9 +8918,9 @@ async function startServer() {
             }
           }
 
-          await executePg(`INSERT INTO deleted_records (record_id, table_name) VALUES ($1, 'fund_transactions') ON CONFLICT (record_id) DO NOTHING`, [id]).catch(() => {});
+          await execPgWrite(`INSERT INTO deleted_records (record_id, table_name) VALUES ($1, 'fund_transactions') ON CONFLICT (record_id) DO NOTHING`, [id]);
+          await execPgWrite(`DELETE FROM fund_transactions WHERE id = $1`, [id]);
           fileDb.delete("fund_transactions", id);
-          await executePg(`DELETE FROM fund_transactions WHERE id = $1`, [id]).catch(() => {});
           return true;
         }
 
@@ -8910,7 +8940,16 @@ async function startServer() {
           const empName = payload.employeeName || payload.employee_name || repName || 'الموظف';
           const isLoan = type === 'loan' || (type as string) === 'debt' || (type as string) === 'سلفة' || (type as string) === 'دين';
 
-          const saved = fileDb.upsert("employee_transactions", {
+          await execPgWrite(
+            `INSERT INTO employee_transactions (id, employee_id, employee_name, fund_id, rep_name, type, amount, notes, note, date, created_at)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
+             ON CONFLICT (id) DO UPDATE SET
+               employee_name = COALESCE(NULLIF(EXCLUDED.employee_name, ''), employee_transactions.employee_name),
+               amount = EXCLUDED.amount, type = EXCLUDED.type, notes = EXCLUDED.notes, note = EXCLUDED.note, fund_id = EXCLUDED.fund_id`,
+            [id, empId, empName, fundId, repName, type, amount, notes, notes, txDate, createdAt]
+          );
+
+          fileDb.upsert("employee_transactions", {
             ...payload,
             id,
             employeeId: empId,
@@ -8925,14 +8964,6 @@ async function startServer() {
             createdAt
           });
 
-          await executePg(
-            `INSERT INTO employee_transactions (id, employee_id, fund_id, rep_name, type, amount, notes, note, date, created_at)
-             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
-             ON CONFLICT (id) DO UPDATE SET
-               amount = EXCLUDED.amount, type = EXCLUDED.type, notes = EXCLUDED.notes, fund_id = EXCLUDED.fund_id`,
-            [id, empId, fundId, repName, type, amount, notes, notes, txDate, createdAt]
-          ).catch((err) => console.warn("Error inserting employee_tx in PG sync:", err));
-
           // Manage linked fund transaction
           const ftId = `ft_emp_${id}`;
           const ftType = isLoan ? 'employee_loan' : 'employee_repay';
@@ -8942,15 +8973,15 @@ async function startServer() {
 
           let ftAlreadyExists = (fileDb.get<any>("fund_transactions") || []).some((x: any) => x.id === ftId);
           if (fundId && amount > 0) {
-            if (isPgConfigured()) {
-              const res = await executePg(
-                `INSERT INTO fund_transactions (id, fund_id, type, amount, note, rep_name, created_at)
-                 VALUES ($1,$2,$3,$4,$5,$6,$7)
-                 ON CONFLICT (id) DO UPDATE SET amount = EXCLUDED.amount, note = EXCLUDED.note, type = EXCLUDED.type
-                 RETURNING id`,
-                [ftId, fundId, ftType, amount, ftNote, repName || 'الإدارة', createdAt]
-              ).catch(() => []);
-              if (!res || res.length === 0) ftAlreadyExists = true;
+            const ftInsertRes = await execPgWrite(
+              `INSERT INTO fund_transactions (id, fund_id, type, amount, note, rep_name, created_at)
+               VALUES ($1,$2,$3,$4,$5,$6,$7)
+               ON CONFLICT (id) DO UPDATE SET amount = EXCLUDED.amount, note = EXCLUDED.note, type = EXCLUDED.type
+               RETURNING id`,
+              [ftId, fundId, ftType, amount, ftNote, repName || 'الإدارة', createdAt]
+            );
+            if (ftInsertRes !== null) {
+              ftAlreadyExists = ftInsertRes.length === 0;
             }
             fileDb.upsert("fund_transactions", {
               id: ftId,
@@ -9010,24 +9041,20 @@ async function startServer() {
 
           const ftId = `ft_emp_${id}`;
           const ftIdAlt = `ft_emptx_${id}`;
+          await execPgWrite(`INSERT INTO deleted_records (record_id, table_name) VALUES ($1, 'fund_transactions'), ($2, 'fund_transactions') ON CONFLICT (record_id) DO NOTHING`, [ftId, ftIdAlt]);
+          await execPgWrite(`DELETE FROM fund_transactions WHERE id = $1 OR id = $2`, [ftId, ftIdAlt]);
+          await execPgWrite(`INSERT INTO deleted_records (record_id, table_name) VALUES ($1, 'employee_transactions') ON CONFLICT (record_id) DO NOTHING`, [id]);
+          await execPgWrite(`DELETE FROM employee_transactions WHERE id = $1`, [id]);
           fileDb.delete("fund_transactions", ftId);
           fileDb.delete("fund_transactions", ftIdAlt);
-          if (isPgConfigured()) {
-            await executePg(`INSERT INTO deleted_records (record_id, table_name) VALUES ($1, 'fund_transactions'), ($2, 'fund_transactions') ON CONFLICT (record_id) DO NOTHING`, [ftId, ftIdAlt]).catch(() => {});
-            await executePg(`DELETE FROM fund_transactions WHERE id = $1 OR id = $2`, [ftId, ftIdAlt]).catch(() => {});
-          }
-
-          await executePg(`INSERT INTO deleted_records (record_id, table_name) VALUES ($1, 'employee_transactions') ON CONFLICT (record_id) DO NOTHING`, [id]).catch(() => {});
           fileDb.delete("employee_transactions", id);
-          await executePg(`DELETE FROM employee_transactions WHERE id = $1`, [id]).catch(() => {});
           return true;
         }
 
         case 'CREATE_PAYMENT_CONFLICT': {
           if (!payload?.id) return true;
           const alreadyExistedConflict = (fileDb.get<any>("payment_conflicts") || []).some((x: any) => x.id === payload.id);
-          fileDb.upsert("payment_conflicts", payload);
-          await executePg(
+          await execPgWrite(
             `INSERT INTO payment_conflicts (id, contract_id, customer_name, attempted_amount, actual_remaining_balance, excess_amount, accepted_amount, rep_name, note, payment_date, created_at, status, resolved_by, resolved_at, resolution_note)
              VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)
              ON CONFLICT (id) DO UPDATE SET
@@ -9054,7 +9081,8 @@ async function startServer() {
               payload.resolvedAt || payload.resolved_at || null,
               payload.resolutionNote || payload.resolution_note || null,
             ]
-          ).catch((err) => console.warn("Error inserting payment_conflict in sync:", err));
+          );
+          fileDb.upsert("payment_conflicts", payload);
           if (!alreadyExistedConflict) {
             broadcastPushNotification({
               title: 'تنبيه تعارض الدفعات',
@@ -9077,8 +9105,7 @@ async function startServer() {
           const acceptedAmount = Number(payload?.acceptedAmount || payload?.accepted_amount) || 0;
           const excessAmount = Number(payload?.excessAmount || payload?.excess_amount) || 0;
 
-          fileDb.update("payment_conflicts", id, { ...payload, status, resolvedBy, resolvedAt, resolutionNote, acceptedAmount, excessAmount });
-          await executePg(
+          await execPgWrite(
             `UPDATE payment_conflicts SET
                status = $1,
                resolved_by = $2,
@@ -9088,7 +9115,8 @@ async function startServer() {
                excess_amount = $6
              WHERE id = $7`,
             [status, resolvedBy, resolvedAt, resolutionNote, acceptedAmount, excessAmount, id]
-          ).catch(() => {});
+          );
+          fileDb.update("payment_conflicts", id, { ...payload, status, resolvedBy, resolvedAt, resolutionNote, acceptedAmount, excessAmount });
           const existingConflict = (fileDb.get<any>("payment_conflicts") || []).find((c: any) => c.id === id);
           if (existingConflict && status === 'resolved') {
             const excessFmt = excessAmount.toLocaleString('en-US');
@@ -9108,8 +9136,8 @@ async function startServer() {
         case 'DELETE_PAYMENT_CONFLICT': {
           const id = typeof payload === 'string' ? payload : payload?.id;
           if (!id) return true;
+          await execPgWrite(`DELETE FROM payment_conflicts WHERE id = $1`, [id]);
           fileDb.delete("payment_conflicts", id);
-          await executePg(`DELETE FROM payment_conflicts WHERE id = $1`, [id]).catch(() => {});
           return true;
         }
 
@@ -9126,7 +9154,6 @@ async function startServer() {
             id,
             createdAt: cAt
           };
-          fileDb.upsert("appointments", apptObj);
 
           const query = `
             INSERT INTO appointments (
@@ -9186,8 +9213,9 @@ async function startServer() {
             payload.createdByRepId || payload.created_by_rep_id || '',
             cAt
           ];
-          await executePg(query, vals).catch((err) => console.warn("Error inserting appointment in sync:", err));
-          await executePg("DELETE FROM deleted_records WHERE record_id = $1", [id]).catch(() => {});
+          await execPgWrite(query, vals);
+          await execPgWrite("DELETE FROM deleted_records WHERE record_id = $1", [id]).catch(() => {});
+          fileDb.upsert("appointments", apptObj);
           if (!alreadyExistedAppt && (action.type === 'CREATE_APPOINTMENT' || action.type === 'APPOINTMENT_CREATE')) {
             const apptCustomer = payload.customerName || payload.customer_name || '';
             const apptDate = payload.appointmentDate || payload.appointment_date || '';
@@ -9208,9 +9236,9 @@ async function startServer() {
         case 'APPOINTMENT_DELETE': {
           const id = typeof payload === 'string' ? payload : payload?.id;
           if (!id) return true;
+          await execPgWrite(`INSERT INTO deleted_records (record_id, table_name) VALUES ($1, 'appointments') ON CONFLICT (record_id) DO NOTHING`, [id]);
+          await execPgWrite(`DELETE FROM appointments WHERE id = $1`, [id]);
           fileDb.delete("appointments", id);
-          await executePg(`INSERT INTO deleted_records (record_id, table_name) VALUES ($1, 'appointments') ON CONFLICT (record_id) DO NOTHING`, [id]).catch(() => {});
-          await executePg(`DELETE FROM appointments WHERE id = $1`, [id]).catch(() => {});
           return true;
         }
 
@@ -9262,6 +9290,14 @@ async function startServer() {
         // Ensure rep-1 exists on boot without running 2 extra write queries on every sync poll
         await ensureRep1OnceInPg().catch(() => {});
 
+        let pgReadFailed = false;
+        const readPgStrict = (sql: string) =>
+          executePgStrict(sql).catch((err) => {
+            pgReadFailed = true;
+            console.error("[Sync/All] PG read error:", err?.message || err);
+            return [];
+          });
+
         const [
           contractsRows,
           customersRows,
@@ -9277,7 +9313,7 @@ async function startServer() {
           appointmentsRows,
           deletedRows,
         ] = await Promise.all([
-          executePg(`
+          readPgStrict(`
             WITH active_payments AS (
               SELECT p.contract_id,
                      ${pgNormName('p.customer_name')} AS norm_name,
@@ -9328,65 +9364,65 @@ async function startServer() {
             LEFT JOIN by_name bn ON bn.contract_id = TRIM(c.id)
             WHERE ${pgActiveSalesWhere('c')}
             ORDER BY c.created_at ASC, c.id ASC
-          `).catch(() => []),
-          executePg(`
+          `),
+          readPgStrict(`
             SELECT * FROM customers c
             WHERE NOT EXISTS (SELECT 1 FROM deleted_records dr WHERE dr.record_id = c.id AND (dr.table_name IN ('customers', 'unknown') OR dr.table_name IS NULL))
             ORDER BY c.name ASC
-          `).catch(() => []),
-          executePg(`
+          `),
+          readPgStrict(`
             SELECT p.*
             FROM payments p
             WHERE ${pgActivePaymentsWhere('p')}
             ORDER BY p.payment_date DESC, p.created_at DESC, p.id DESC
-          `).catch(() => []),
-          executePg(`
+          `),
+          readPgStrict(`
             SELECT * FROM inventory_items
             WHERE (id LIKE 'item_%' OR (id NOT LIKE 'emp_%' AND id NOT LIKE 'pay_%' AND id NOT LIKE 'contract_%' AND id NOT LIKE 'ft_%' AND id NOT LIKE 'emptx_%' AND id NOT LIKE 'conflict_%'))
               AND NOT EXISTS (SELECT 1 FROM deleted_records dr WHERE dr.record_id = id AND (dr.table_name = 'inventory_items' OR dr.table_name = 'inventory' OR dr.table_name = 'unknown'))
             ORDER BY name ASC
-          `).catch(() => []),
-          executePg(`
+          `),
+          readPgStrict(`
             SELECT * FROM reps
             WHERE NOT EXISTS (SELECT 1 FROM deleted_records dr WHERE dr.record_id = id AND dr.record_id != 'rep-1' AND (dr.table_name = 'reps'))
             ORDER BY name ASC
-          `).catch(() => []),
-          executePg(`
+          `),
+          readPgStrict(`
             SELECT * FROM cash_funds
             WHERE NOT EXISTS (SELECT 1 FROM deleted_records dr WHERE dr.record_id = id AND (dr.table_name = 'cash_funds' OR dr.table_name = 'funds'))
               AND TRIM(name) != ''
               AND id NOT LIKE 'pay_%' AND id NOT LIKE 'contract_%' AND id NOT LIKE 'emp_%' AND id NOT LIKE 'item_%' AND id NOT LIKE 'ft_%' AND id NOT LIKE 'emptx_%' AND id NOT LIKE 'conflict_%'
             ORDER BY COALESCE(order_index, 0) ASC, created_at ASC, id ASC
-          `).catch(() => []),
-          executePg(`
+          `),
+          readPgStrict(`
             SELECT * FROM customer_lists
             WHERE NOT EXISTS (SELECT 1 FROM deleted_records dr WHERE dr.record_id = id AND (dr.table_name = 'customer_lists'))
               AND TRIM(name) != '' AND TRIM(name) != 'قائمة بدون اسم'
               AND id NOT LIKE 'pay_%' AND id NOT LIKE 'contract_%' AND id NOT LIKE 'emp_%' AND id NOT LIKE 'item_%' AND id NOT LIKE 'fundtx_%'
             ORDER BY COALESCE(order_index, 0) ASC, created_at ASC, id ASC
-          `).catch(() => []),
-          executePg(`
+          `),
+          readPgStrict(`
             SELECT * FROM employees
             WHERE NOT EXISTS (SELECT 1 FROM deleted_records dr WHERE dr.record_id = id AND (dr.table_name = 'employees'))
             ORDER BY name ASC
-          `).catch(() => []),
-          executePg(`
+          `),
+          readPgStrict(`
             SELECT * FROM fund_transactions
             WHERE NOT EXISTS (SELECT 1 FROM deleted_records dr WHERE dr.record_id = id AND (dr.table_name = 'fund_transactions'))
             ORDER BY created_at DESC
-          `).catch(() => []),
-          executePg(`
+          `),
+          readPgStrict(`
             SELECT * FROM employee_transactions
             WHERE NOT EXISTS (SELECT 1 FROM deleted_records dr WHERE dr.record_id = id AND (dr.table_name = 'employee_transactions'))
             ORDER BY created_at DESC
-          `).catch(() => []),
-          executePg(`SELECT * FROM payment_conflicts WHERE status = 'pending_review' ORDER BY created_at DESC`).catch(() => []),
-          executePg(`
+          `),
+          readPgStrict(`SELECT * FROM payment_conflicts WHERE status = 'pending_review' ORDER BY created_at DESC`),
+          readPgStrict(`
             SELECT * FROM appointments 
             WHERE NOT EXISTS (SELECT 1 FROM deleted_records dr WHERE dr.record_id = appointments.id AND (dr.table_name = 'appointments' OR dr.table_name = 'unknown'))
             ORDER BY created_at DESC
-          `).catch(() => []),
-          executePg(`SELECT record_id, table_name FROM deleted_records ORDER BY deleted_at DESC LIMIT 5000`).catch(() => []),
+          `),
+          readPgStrict(`SELECT record_id, table_name FROM deleted_records ORDER BY deleted_at DESC LIMIT 5000`),
         ]);
 
         const contracts = (contractsRows || []).map(mapContractRow);
@@ -9486,7 +9522,26 @@ async function startServer() {
 
         const hasFileDbContracts = (fileDb.get("contracts") || []).length > 0;
         const hasFileDbPayments = (fileDb.get("payments") || []).length > 0;
-        if (contracts.length > 0 || payments.length > 0 || (!hasFileDbContracts && !hasFileDbPayments)) {
+        const hasPgNonEmpty =
+          contracts.length > 0 ||
+          payments.length > 0 ||
+          customerLists.length > 0 ||
+          funds.length > 0 ||
+          inventory.length > 0 ||
+          employees.length > 0 ||
+          appointments.length > 0;
+        const hasFileDbOther =
+          (fileDb.get("customer_lists") || []).length > 0 ||
+          (fileDb.get("cash_funds") || fileDb.get("funds") || []).length > 0 ||
+          (fileDb.get("inventory_items") || fileDb.get("inventory") || []).length > 0 ||
+          (fileDb.get("employees") || []).length > 0 ||
+          (fileDb.get("appointments") || []).length > 0;
+        if (
+          !pgReadFailed &&
+          (contracts.length > 0 ||
+            payments.length > 0 ||
+            (!hasFileDbContracts && !hasFileDbPayments && (hasPgNonEmpty || !hasFileDbOther)))
+        ) {
           return res.json({
             success: true,
             serverTimestamp: new Date().toISOString(),
@@ -9505,7 +9560,7 @@ async function startServer() {
             deletedRecordIds,
           });
         }
-        console.warn("[Sync/All] PostgreSQL returned 0 contracts & 0 payments while FileDB has data; serving FileDB fallback.");
+        console.warn(`[Sync/All] PostgreSQL unavailable/incomplete (pgReadFailed=${pgReadFailed}) while FileDB has data; serving FileDB fallback.`);
       }
 
       if (!isPgConfigured()) {
@@ -9588,143 +9643,7 @@ async function startServer() {
         }
       }
 
-      // 2. High-Performance Bulk Upsert for Payments (jsonb_to_recordset in 1 single SQL statement)
-      if (paymentActions.length > 0) {
-        const paymentRows = paymentActions.map((act) => {
-          const p = act.payload || {};
-          const amt = Number(p.amount ?? p.amountPaid ?? p.amount_paid) || 0;
-          if (!p.id || amt <= 0) return null;
-          const cId = p.contractId ?? p.contract_id ?? '';
-          const cName = p.customerName ?? p.customer_name ?? '';
-          const pDate = p.paymentDate ?? p.payment_date ?? new Date().toISOString().split('T')[0];
-          const pNote = p.note ?? p.notes ?? '';
-          const rName = p.repName ?? p.rep_name ?? '';
-          const fId = p.fundId ?? p.fund_id ?? null;
-          const cAt = p.createdAt ?? p.created_at ?? new Date().toISOString();
-          const isEd = Boolean(p.isEdited ?? p.is_edited);
-
-          if (cId) affectedContractIds.add(cId);
-
-          try {
-            fileDb.upsert("payments", {
-              id: p.id,
-              contractId: cId,
-              customerName: cName,
-              amount: amt,
-              amountPaid: amt,
-              paymentDate: pDate,
-              note: pNote,
-              repName: rName,
-              fundId: fId,
-              createdAt: cAt,
-              isEdited: isEd,
-            });
-          } catch (e) {}
-
-          return {
-            id: String(p.id),
-            contract_id: String(cId),
-            customer_name: String(cName),
-            amount: amt,
-            amount_paid: amt,
-            payment_date: String(pDate),
-            note: String(pNote),
-            rep_name: String(rName),
-            fund_id: fId ? String(fId) : null,
-            created_at: String(cAt),
-            is_edited: isEd,
-          };
-        }).filter((r): r is NonNullable<typeof r> => Boolean(r && r.id));
-
-        const uniquePaymentRowsMap = new Map<string, any>();
-        for (const row of paymentRows) {
-          if (row && row.id) {
-            uniquePaymentRowsMap.set(row.id, row);
-          }
-        }
-        const dedupedPaymentRows = Array.from(uniquePaymentRowsMap.values());
-
-        if (dedupedPaymentRows.length === 0) {
-          for (const act of paymentActions) {
-            if (act?.id) processedIds.push(act.id);
-          }
-        } else if (dedupedPaymentRows.length > 0) {
-          try {
-            await executePg(`
-              INSERT INTO payments (
-                id, contract_id, customer_name, amount, amount_paid,
-                payment_date, note, rep_name, fund_id, created_at, is_edited
-              )
-              SELECT
-                x.id,
-                x.contract_id,
-                x.customer_name,
-                COALESCE(x.amount, 0),
-                COALESCE(x.amount_paid, x.amount, 0),
-                x.payment_date,
-                x.note,
-                x.rep_name,
-                x.fund_id,
-                COALESCE(x.created_at, NOW()::text),
-                COALESCE(x.is_edited, false)
-              FROM jsonb_to_recordset($1::jsonb) AS x(
-                id text,
-                contract_id text,
-                customer_name text,
-                amount double precision,
-                amount_paid double precision,
-                payment_date text,
-                note text,
-                rep_name text,
-                fund_id text,
-                created_at text,
-                is_edited boolean
-              )
-              ON CONFLICT (id) DO UPDATE SET
-                contract_id = COALESCE(NULLIF(EXCLUDED.contract_id, ''), payments.contract_id),
-                customer_name = COALESCE(NULLIF(EXCLUDED.customer_name, ''), payments.customer_name),
-                amount = EXCLUDED.amount,
-                amount_paid = EXCLUDED.amount_paid,
-                payment_date = COALESCE(NULLIF(EXCLUDED.payment_date, ''), payments.payment_date),
-                note = COALESCE(EXCLUDED.note, payments.note),
-                rep_name = COALESCE(NULLIF(EXCLUDED.rep_name, ''), payments.rep_name),
-                fund_id = COALESCE(EXCLUDED.fund_id, payments.fund_id),
-                is_edited = EXCLUDED.is_edited
-            `, [JSON.stringify(dedupedPaymentRows)]);
-
-            for (const row of dedupedPaymentRows) {
-              if (row.amount > 0) {
-                const targetFundId = await resolveFundIdForPayment(row.fund_id, row.contract_id);
-                if (targetFundId) {
-                  await recordPaymentFundAdjustment(
-                    row.id,
-                    targetFundId,
-                    row.amount,
-                    row.customer_name || '',
-                    row.rep_name || '',
-                    row.payment_date || '',
-                    false
-                  ).catch(() => {});
-                }
-              }
-            }
-
-            for (const act of paymentActions) {
-              if (act?.id) processedIds.push(act.id);
-            }
-          } catch (bulkPayErr) {
-            console.warn('[Batch Sync] Bulk payment upsert error, running per-item fallback:', bulkPayErr);
-            for (const act of paymentActions) {
-              try {
-                const ok = await processSingleSyncAction(act, true);
-                if (ok && act?.id) processedIds.push(act.id);
-              } catch (e) {}
-            }
-          }
-        }
-      }
-
-      // 3. High-Performance Bulk Upsert for Contracts (jsonb_to_recordset in 1 single SQL statement)
+      // 2. High-Performance Bulk Upsert for Contracts FIRST (so linked payments exist in sales immediately)
       if (contractActions.length > 0) {
         const batchRecNums = await allocateBatchRecordNumbers(
           contractActions
@@ -9732,6 +9651,7 @@ async function startServer() {
             .filter((c: any) => c && c.id)
             .map((c: any) => ({ id: String(c.id), preferred: c.recordNumber ?? c.record_number }))
         );
+        const contractUpsertsForFileDb: any[] = [];
         const contractRows = contractActions.map((act) => {
           const c = act.payload || {};
           if (c.id && (String(c.id).startsWith('pay_') || String(c.id).startsWith('ft_') || String(c.id).startsWith('emptx_') || String(c.id).startsWith('conflict_'))) {
@@ -9747,18 +9667,16 @@ async function startServer() {
 
           if (c.id) affectedContractIds.add(c.id);
 
-          try {
-            fileDb.upsert("contracts", {
-              ...c,
-              recordNumber: recNum,
-              totalPrice,
-              advancePayment: adv,
-              totalPaid: paid,
-              remainingBalance: rem,
-              dailyInstallment: daily,
-              status: stat,
-            });
-          } catch (e) {}
+          contractUpsertsForFileDb.push({
+            ...c,
+            recordNumber: recNum,
+            totalPrice,
+            advancePayment: adv,
+            totalPaid: paid,
+            remainingBalance: rem,
+            dailyInstallment: daily,
+            status: stat,
+          });
 
           return {
             id: String(c.id),
@@ -9799,7 +9717,7 @@ async function startServer() {
 
         if (dedupedContractRows.length > 0) {
           try {
-            await executePg(`
+            await execPgWrite(`
               INSERT INTO sales (
                 id, record_number, customer_name, customer_phone, customer_address,
                 item_id, item_name, item_quantity, purchase_price,
@@ -9849,12 +9767,162 @@ async function startServer() {
                 is_edited = EXCLUDED.is_edited
             `, [JSON.stringify(dedupedContractRows)]);
 
+            for (const cObj of contractUpsertsForFileDb) {
+              try {
+                fileDb.upsert("contracts", cObj);
+              } catch (e) {}
+            }
             for (const act of contractActions) {
               if (act?.id) processedIds.push(act.id);
             }
           } catch (bulkContractErr) {
             console.warn('[Batch Sync] Bulk contract upsert error, running per-item fallback:', bulkContractErr);
             for (const act of contractActions) {
+              try {
+                const ok = await processSingleSyncAction(act, true);
+                if (ok && act?.id) processedIds.push(act.id);
+              } catch (e) {}
+            }
+          }
+        } else {
+          for (const act of contractActions) {
+            if (act?.id) processedIds.push(act.id);
+          }
+        }
+      }
+
+      // 3. High-Performance Bulk Upsert for Payments (jsonb_to_recordset in 1 single SQL statement)
+      if (paymentActions.length > 0) {
+        const paymentUpsertsForFileDb: any[] = [];
+        const paymentRows = paymentActions.map((act) => {
+          const p = act.payload || {};
+          const amt = Number(p.amount ?? p.amountPaid ?? p.amount_paid) || 0;
+          if (!p.id || amt <= 0) return null;
+          const cId = p.contractId ?? p.contract_id ?? '';
+          const cName = p.customerName ?? p.customer_name ?? '';
+          const pDate = p.paymentDate ?? p.payment_date ?? new Date().toISOString().split('T')[0];
+          const pNote = p.note ?? p.notes ?? '';
+          const rName = p.repName ?? p.rep_name ?? '';
+          const fId = p.fundId ?? p.fund_id ?? null;
+          const cAt = p.createdAt ?? p.created_at ?? new Date().toISOString();
+          const isEd = Boolean(p.isEdited ?? p.is_edited);
+
+          if (cId) affectedContractIds.add(cId);
+
+          paymentUpsertsForFileDb.push({
+            id: p.id,
+            contractId: cId,
+            customerName: cName,
+            amount: amt,
+            amountPaid: amt,
+            paymentDate: pDate,
+            note: pNote,
+            repName: rName,
+            fundId: fId,
+            createdAt: cAt,
+            isEdited: isEd,
+          });
+
+          return {
+            id: String(p.id),
+            contract_id: String(cId),
+            customer_name: String(cName),
+            amount: amt,
+            amount_paid: amt,
+            payment_date: String(pDate),
+            note: String(pNote),
+            rep_name: String(rName),
+            fund_id: fId ? String(fId) : null,
+            created_at: String(cAt),
+            is_edited: isEd,
+          };
+        }).filter((r): r is NonNullable<typeof r> => Boolean(r && r.id));
+
+        const uniquePaymentRowsMap = new Map<string, any>();
+        for (const row of paymentRows) {
+          if (row && row.id) {
+            uniquePaymentRowsMap.set(row.id, row);
+          }
+        }
+        const dedupedPaymentRows = Array.from(uniquePaymentRowsMap.values());
+
+        if (dedupedPaymentRows.length === 0) {
+          for (const act of paymentActions) {
+            if (act?.id) processedIds.push(act.id);
+          }
+        } else if (dedupedPaymentRows.length > 0) {
+          try {
+            await execPgWrite(`
+              INSERT INTO payments (
+                id, contract_id, customer_name, amount, amount_paid,
+                payment_date, note, rep_name, fund_id, created_at, is_edited
+              )
+              SELECT
+                x.id,
+                x.contract_id,
+                x.customer_name,
+                COALESCE(x.amount, 0),
+                COALESCE(x.amount_paid, x.amount, 0),
+                x.payment_date,
+                x.note,
+                x.rep_name,
+                x.fund_id,
+                COALESCE(x.created_at, NOW()::text),
+                COALESCE(x.is_edited, false)
+              FROM jsonb_to_recordset($1::jsonb) AS x(
+                id text,
+                contract_id text,
+                customer_name text,
+                amount double precision,
+                amount_paid double precision,
+                payment_date text,
+                note text,
+                rep_name text,
+                fund_id text,
+                created_at text,
+                is_edited boolean
+              )
+              ON CONFLICT (id) DO UPDATE SET
+                contract_id = COALESCE(NULLIF(EXCLUDED.contract_id, ''), payments.contract_id),
+                customer_name = COALESCE(NULLIF(EXCLUDED.customer_name, ''), payments.customer_name),
+                amount = EXCLUDED.amount,
+                amount_paid = EXCLUDED.amount_paid,
+                payment_date = COALESCE(NULLIF(EXCLUDED.payment_date, ''), payments.payment_date),
+                note = COALESCE(EXCLUDED.note, payments.note),
+                rep_name = COALESCE(NULLIF(EXCLUDED.rep_name, ''), payments.rep_name),
+                fund_id = COALESCE(EXCLUDED.fund_id, payments.fund_id),
+                is_edited = EXCLUDED.is_edited
+            `, [JSON.stringify(dedupedPaymentRows)]);
+
+            for (const pObj of paymentUpsertsForFileDb) {
+              try {
+                fileDb.upsert("payments", pObj);
+              } catch (e) {}
+            }
+
+            for (const row of dedupedPaymentRows) {
+              if (row.amount > 0) {
+                const targetFundId = await resolveFundIdForPayment(row.fund_id, row.contract_id);
+                if (targetFundId) {
+                  await recordPaymentFundAdjustment(
+                    row.id,
+                    targetFundId,
+                    row.amount,
+                    row.customer_name || '',
+                    row.rep_name || '',
+                    row.payment_date || '',
+                    false
+                  ).catch(() => {});
+                }
+              }
+            }
+
+            for (const act of paymentActions) {
+              if (act?.id) processedIds.push(act.id);
+            }
+          } catch (bulkPayErr) {
+            console.warn('[Batch Sync] Bulk payment upsert error, running per-item fallback:', bulkPayErr);
+            for (const act of paymentActions) {
               try {
                 const ok = await processSingleSyncAction(act, true);
                 if (ok && act?.id) processedIds.push(act.id);
@@ -10118,40 +10186,38 @@ async function startServer() {
       const clientCustomerListIds: string[] = Array.isArray(payload.customerListIds) ? payload.customerListIds.filter(Boolean).map(String) : [];
       const clientEmployeeIds: string[] = Array.isArray(payload.employeeIds) ? payload.employeeIds.filter(Boolean).map(String) : [];
 
-      // Query PostgreSQL to find which IDs exist
-      const [
-        existingContracts,
-        existingPayments,
-        existingInventory,
-        existingReps,
-        existingFunds,
-        existingCustomerLists,
-        existingEmployees,
-        deletedRecordsRows,
-      ] = await Promise.all([
-        clientContractIds.length > 0
-          ? executePg(`SELECT id FROM sales WHERE id = ANY($1)`, [clientContractIds]).catch(() => [])
-          : Promise.resolve([]),
-        clientPaymentIds.length > 0
-          ? executePg(`SELECT id FROM payments WHERE id = ANY($1)`, [clientPaymentIds]).catch(() => [])
-          : Promise.resolve([]),
-        clientInventoryIds.length > 0
-          ? executePg(`SELECT id FROM inventory_items WHERE id = ANY($1)`, [clientInventoryIds]).catch(() => [])
-          : Promise.resolve([]),
-        clientRepIds.length > 0
-          ? executePg(`SELECT id FROM reps WHERE id = ANY($1)`, [clientRepIds]).catch(() => [])
-          : Promise.resolve([]),
-        clientFundIds.length > 0
-          ? executePg(`SELECT id FROM cash_funds WHERE id = ANY($1)`, [clientFundIds]).catch(() => [])
-          : Promise.resolve([]),
-        clientCustomerListIds.length > 0
-          ? executePg(`SELECT id FROM customer_lists WHERE id = ANY($1)`, [clientCustomerListIds]).catch(() => [])
-          : Promise.resolve([]),
-        clientEmployeeIds.length > 0
-          ? executePg(`SELECT id FROM employees WHERE id = ANY($1)`, [clientEmployeeIds]).catch(() => [])
-          : Promise.resolve([]),
-        executePg(`SELECT record_id FROM deleted_records`).catch(() => []),
-      ]);
+      // Query PostgreSQL strictly when PG is configured; only fall back to FileDB when PG is unconfigured/offline
+      const pgActiveForVerify = isPgConfigured() && await probePgConnection().catch(() => false);
+      let existingContracts: any[] = [];
+      let existingPayments: any[] = [];
+      let existingInventory: any[] = [];
+      let existingReps: any[] = [];
+      let existingFunds: any[] = [];
+      let existingCustomerLists: any[] = [];
+      let existingEmployees: any[] = [];
+      let deletedRecordsRows: any[] = [];
+
+      if (pgActiveForVerify) {
+        [
+          existingContracts,
+          existingPayments,
+          existingInventory,
+          existingReps,
+          existingFunds,
+          existingCustomerLists,
+          existingEmployees,
+          deletedRecordsRows,
+        ] = await Promise.all([
+          clientContractIds.length > 0 ? executePgStrict(`SELECT id FROM sales WHERE id = ANY($1)`, [clientContractIds]) : Promise.resolve([]),
+          clientPaymentIds.length > 0 ? executePgStrict(`SELECT id FROM payments WHERE id = ANY($1)`, [clientPaymentIds]) : Promise.resolve([]),
+          clientInventoryIds.length > 0 ? executePgStrict(`SELECT id FROM inventory_items WHERE id = ANY($1)`, [clientInventoryIds]) : Promise.resolve([]),
+          clientRepIds.length > 0 ? executePgStrict(`SELECT id FROM reps WHERE id = ANY($1)`, [clientRepIds]) : Promise.resolve([]),
+          clientFundIds.length > 0 ? executePgStrict(`SELECT id FROM cash_funds WHERE id = ANY($1)`, [clientFundIds]) : Promise.resolve([]),
+          clientCustomerListIds.length > 0 ? executePgStrict(`SELECT id FROM customer_lists WHERE id = ANY($1)`, [clientCustomerListIds]) : Promise.resolve([]),
+          clientEmployeeIds.length > 0 ? executePgStrict(`SELECT id FROM employees WHERE id = ANY($1)`, [clientEmployeeIds]) : Promise.resolve([]),
+          executePgStrict(`SELECT record_id FROM deleted_records`).catch(() => []),
+        ]);
+      }
 
       const deletedSet = new Set((deletedRecordsRows || []).map((r: any) => String(r.record_id)));
 
@@ -10163,7 +10229,6 @@ async function startServer() {
       const foundCustomerListSet = new Set((existingCustomerLists || []).map((r: any) => String(r.id)));
       const foundEmployeeSet = new Set((existingEmployees || []).map((r: any) => String(r.id)));
 
-      // Check fileDb backup as well if pg was temporarily cold
       const fileDbContracts = new Set((fileDb.get<any>("contracts") || []).map((c: any) => String(c.id)));
       const fileDbPayments = new Set((fileDb.get<any>("payments") || []).map((p: any) => String(p.id)));
       const fileDbInventory = new Set((fileDb.get<any>("inventory_items") || fileDb.get<any>("inventory") || []).map((i: any) => String(i.id)));
@@ -10172,39 +10237,29 @@ async function startServer() {
       const fileDbCustomerLists = new Set((fileDb.get<any>("customer_lists") || []).map((cl: any) => String(cl.id)));
       const fileDbEmployees = new Set((fileDb.get<any>("employees") || []).map((e: any) => String(e.id)));
 
-      for (const id of clientContractIds) {
-        if (!foundContractSet.has(id) && fileDbContracts.has(id)) {
-          foundContractSet.add(id);
+      // Only fall back to FileDB for existence checks when PostgreSQL is NOT active;
+      // when PostgreSQL IS active, missing rows MUST be reported as missing so client re-uploads them!
+      if (!pgActiveForVerify) {
+        for (const id of clientContractIds) {
+          if (!foundContractSet.has(id) && fileDbContracts.has(id)) foundContractSet.add(id);
         }
-      }
-      for (const id of clientPaymentIds) {
-        if (!foundPaymentSet.has(id) && fileDbPayments.has(id)) {
-          foundPaymentSet.add(id);
+        for (const id of clientPaymentIds) {
+          if (!foundPaymentSet.has(id) && fileDbPayments.has(id)) foundPaymentSet.add(id);
         }
-      }
-      for (const id of clientInventoryIds) {
-        if (!foundInventorySet.has(id) && fileDbInventory.has(id)) {
-          foundInventorySet.add(id);
+        for (const id of clientInventoryIds) {
+          if (!foundInventorySet.has(id) && fileDbInventory.has(id)) foundInventorySet.add(id);
         }
-      }
-      for (const id of clientRepIds) {
-        if (!foundRepSet.has(id) && fileDbReps.has(id)) {
-          foundRepSet.add(id);
+        for (const id of clientRepIds) {
+          if (!foundRepSet.has(id) && fileDbReps.has(id)) foundRepSet.add(id);
         }
-      }
-      for (const id of clientFundIds) {
-        if (!foundFundSet.has(id) && fileDbFunds.has(id)) {
-          foundFundSet.add(id);
+        for (const id of clientFundIds) {
+          if (!foundFundSet.has(id) && fileDbFunds.has(id)) foundFundSet.add(id);
         }
-      }
-      for (const id of clientCustomerListIds) {
-        if (!foundCustomerListSet.has(id) && fileDbCustomerLists.has(id)) {
-          foundCustomerListSet.add(id);
+        for (const id of clientCustomerListIds) {
+          if (!foundCustomerListSet.has(id) && fileDbCustomerLists.has(id)) foundCustomerListSet.add(id);
         }
-      }
-      for (const id of clientEmployeeIds) {
-        if (!foundEmployeeSet.has(id) && fileDbEmployees.has(id)) {
-          foundEmployeeSet.add(id);
+        for (const id of clientEmployeeIds) {
+          if (!foundEmployeeSet.has(id) && fileDbEmployees.has(id)) foundEmployeeSet.add(id);
         }
       }
 
@@ -10230,28 +10285,30 @@ async function startServer() {
 
       // Query total active count on the server to detect if other reps added or removed records
       const clientCustomerCount = payload.customerCount != null ? Number(payload.customerCount) : null;
-      let serverContractCount = Math.max(foundContractSet.size, fileDbContracts.size);
+      let serverContractCount = pgActiveForVerify ? foundContractSet.size : Math.max(foundContractSet.size, fileDbContracts.size);
       let serverCustomerCount = 0;
-      let serverPaymentCount = Math.max(foundPaymentSet.size, fileDbPayments.size);
-      try {
-        const [cCountRes, pCountRes] = await Promise.all([
-          executePg(`
-            SELECT
-              COUNT(*)::int AS count,
-              COUNT(DISTINCT ${pgNormName('customer_name')})::int AS customer_count
-            FROM sales
-            WHERE ${pgActiveSalesWhere('sales')}
-          `).catch(() => []),
-          executePg(`
-            SELECT COUNT(*)::int as count
-            FROM payments p
-            WHERE ${pgActivePaymentsWhere('p')}
-          `).catch(() => []),
-        ]);
-        if (cCountRes?.[0]?.count !== undefined) serverContractCount = Number(cCountRes[0].count);
-        if (cCountRes?.[0]?.customer_count !== undefined) serverCustomerCount = Number(cCountRes[0].customer_count);
-        if (pCountRes?.[0]?.count !== undefined) serverPaymentCount = Number(pCountRes[0].count);
-      } catch (cntErr) {}
+      let serverPaymentCount = pgActiveForVerify ? foundPaymentSet.size : Math.max(foundPaymentSet.size, fileDbPayments.size);
+      if (pgActiveForVerify) {
+        try {
+          const [cCountRes, pCountRes] = await Promise.all([
+            executePgStrict(`
+              SELECT
+                COUNT(*)::int AS count,
+                COUNT(DISTINCT ${pgNormName('customer_name')})::int AS customer_count
+              FROM sales
+              WHERE ${pgActiveSalesWhere('sales')}
+            `),
+            executePgStrict(`
+              SELECT COUNT(*)::int as count
+              FROM payments p
+              WHERE ${pgActivePaymentsWhere('p')}
+            `),
+          ]);
+          if (cCountRes?.[0]?.count !== undefined) serverContractCount = Number(cCountRes[0].count);
+          if (cCountRes?.[0]?.customer_count !== undefined) serverCustomerCount = Number(cCountRes[0].customer_count);
+          if (pCountRes?.[0]?.count !== undefined) serverPaymentCount = Number(pCountRes[0].count);
+        } catch (cntErr) {}
+      }
 
       const hasNewServerData =
         serverContractCount !== clientContractIds.length ||
@@ -10368,138 +10425,7 @@ async function startServer() {
         }
       }
 
-      // 2. High-Performance Bulk Upsert for Payments (jsonb_to_recordset in 1 single SQL statement)
-      if (paymentActions.length > 0) {
-        const paymentRows = paymentActions.map((act) => {
-          const p = act.payload || {};
-          const amt = Number(p.amount ?? p.amountPaid ?? p.amount_paid) || 0;
-          const cId = p.contractId ?? p.contract_id ?? '';
-          const cName = p.customerName ?? p.customer_name ?? '';
-          const pDate = p.paymentDate ?? p.payment_date ?? new Date().toISOString().split('T')[0];
-          const pNote = p.note ?? p.notes ?? '';
-          const rName = p.repName ?? p.rep_name ?? '';
-          const fId = p.fundId ?? p.fund_id ?? null;
-          const cAt = p.createdAt ?? p.created_at ?? new Date().toISOString();
-          const isEd = Boolean(p.isEdited ?? p.is_edited);
-
-          if (cId) affectedContractIds.add(cId);
-
-          try {
-            fileDb.upsert("payments", {
-              id: p.id,
-              contractId: cId,
-              customerName: cName,
-              amount: amt,
-              amountPaid: amt,
-              paymentDate: pDate,
-              note: pNote,
-              repName: rName,
-              fundId: fId,
-              createdAt: cAt,
-              isEdited: isEd,
-            });
-          } catch (e) {}
-
-          return {
-            id: String(p.id),
-            contract_id: String(cId),
-            customer_name: String(cName),
-            amount: amt,
-            amount_paid: amt,
-            payment_date: String(pDate),
-            note: String(pNote),
-            rep_name: String(rName),
-            fund_id: fId ? String(fId) : null,
-            created_at: String(cAt),
-            is_edited: isEd,
-          };
-        }).filter((r) => r.id);
-
-        const uniquePaymentRowsMap = new Map<string, any>();
-        for (const row of paymentRows) {
-          if (row && row.id) {
-            uniquePaymentRowsMap.set(row.id, row);
-          }
-        }
-        const dedupedPaymentRows = Array.from(uniquePaymentRowsMap.values());
-
-        if (dedupedPaymentRows.length > 0) {
-          try {
-            await executePg(`
-              INSERT INTO payments (
-                id, contract_id, customer_name, amount, amount_paid,
-                payment_date, note, rep_name, fund_id, created_at, is_edited
-              )
-              SELECT
-                x.id,
-                x.contract_id,
-                x.customer_name,
-                COALESCE(x.amount, 0),
-                COALESCE(x.amount_paid, x.amount, 0),
-                x.payment_date,
-                x.note,
-                x.rep_name,
-                x.fund_id,
-                COALESCE(x.created_at, NOW()::text),
-                COALESCE(x.is_edited, false)
-              FROM jsonb_to_recordset($1::jsonb) AS x(
-                id text,
-                contract_id text,
-                customer_name text,
-                amount double precision,
-                amount_paid double precision,
-                payment_date text,
-                note text,
-                rep_name text,
-                fund_id text,
-                created_at text,
-                is_edited boolean
-              )
-              ON CONFLICT (id) DO UPDATE SET
-                contract_id = EXCLUDED.contract_id,
-                customer_name = EXCLUDED.customer_name,
-                amount = EXCLUDED.amount,
-                amount_paid = EXCLUDED.amount_paid,
-                payment_date = EXCLUDED.payment_date,
-                note = EXCLUDED.note,
-                rep_name = EXCLUDED.rep_name,
-                fund_id = EXCLUDED.fund_id,
-                is_edited = EXCLUDED.is_edited
-            `, [JSON.stringify(dedupedPaymentRows)]);
-
-            for (const row of dedupedPaymentRows) {
-              if (row.amount > 0) {
-                const targetFundId = await resolveFundIdForPayment(row.fund_id, row.contract_id);
-                if (targetFundId) {
-                  await recordPaymentFundAdjustment(
-                    row.id,
-                    targetFundId,
-                    row.amount,
-                    row.customer_name || '',
-                    row.rep_name || '',
-                    row.payment_date || '',
-                    false
-                  ).catch(() => {});
-                }
-              }
-            }
-
-            for (const act of paymentActions) {
-              if (act?.id) processedIds.push(act.id);
-            }
-          } catch (bulkPayErr) {
-            console.warn('[Beacon Sync] Bulk payment upsert error, running fallback:', bulkPayErr);
-            for (const act of paymentActions) {
-              try {
-                const ok = await processSingleSyncAction(act, true);
-                if (ok && act?.id) processedIds.push(act.id);
-              } catch (e) {}
-            }
-          }
-        }
-      }
-
-      // 3. High-Performance Bulk Upsert for Contracts (jsonb_to_recordset in 1 single SQL statement)
+      // 2. High-Performance Bulk Upsert for Contracts FIRST (so linked payments find their contract)
       if (contractActions.length > 0) {
         const batchRecNums = await allocateBatchRecordNumbers(
           contractActions
@@ -10507,6 +10433,7 @@ async function startServer() {
             .filter((c: any) => c && c.id)
             .map((c: any) => ({ id: String(c.id), preferred: c.recordNumber ?? c.record_number }))
         );
+        const contractUpsertsForFileDb: any[] = [];
         const contractRows = contractActions.map((act) => {
           const c = act.payload || {};
           if (c.id && (String(c.id).startsWith('pay_') || String(c.id).startsWith('ft_') || String(c.id).startsWith('emptx_') || String(c.id).startsWith('conflict_'))) {
@@ -10522,18 +10449,16 @@ async function startServer() {
 
           if (c.id) affectedContractIds.add(c.id);
 
-          try {
-            fileDb.upsert("contracts", {
-              ...c,
-              recordNumber: recNum,
-              totalPrice,
-              advancePayment: adv,
-              totalPaid: paid,
-              remainingBalance: rem,
-              dailyInstallment: daily,
-              status: stat,
-            });
-          } catch (e) {}
+          contractUpsertsForFileDb.push({
+            ...c,
+            recordNumber: recNum,
+            totalPrice,
+            advancePayment: adv,
+            totalPaid: paid,
+            remainingBalance: rem,
+            dailyInstallment: daily,
+            status: stat,
+          });
 
           return {
             id: String(c.id),
@@ -10574,7 +10499,7 @@ async function startServer() {
 
         if (dedupedContractRows.length > 0) {
           try {
-            await executePg(`
+            await execPgWrite(`
               INSERT INTO sales (
                 id, record_number, customer_name, customer_phone, customer_address,
                 item_id, item_name, item_quantity, purchase_price,
@@ -10624,6 +10549,11 @@ async function startServer() {
                 is_edited = EXCLUDED.is_edited
             `, [JSON.stringify(dedupedContractRows)]);
 
+            for (const cObj of contractUpsertsForFileDb) {
+              try {
+                fileDb.upsert("contracts", cObj);
+              } catch (e) {}
+            }
             for (const act of contractActions) {
               if (act?.id) processedIds.push(act.id);
             }
@@ -10631,6 +10561,147 @@ async function startServer() {
           } catch (bulkContractErr) {
             console.warn('[Beacon Sync] Bulk contract upsert error, running fallback:', bulkContractErr);
             for (const act of contractActions) {
+              try {
+                const ok = await processSingleSyncAction(act, true);
+                if (ok && act?.id) processedIds.push(act.id);
+              } catch (e) {}
+            }
+          }
+        }
+      }
+
+      // 3. High-Performance Bulk Upsert for Payments (jsonb_to_recordset in 1 single SQL statement)
+      if (paymentActions.length > 0) {
+        const paymentUpsertsForFileDb: any[] = [];
+        const paymentRows = paymentActions.map((act) => {
+          const p = act.payload || {};
+          const amt = Number(p.amount ?? p.amountPaid ?? p.amount_paid) || 0;
+          if (!p.id || amt <= 0) return null;
+          const cId = p.contractId ?? p.contract_id ?? '';
+          const cName = p.customerName ?? p.customer_name ?? '';
+          const pDate = p.paymentDate ?? p.payment_date ?? new Date().toISOString().split('T')[0];
+          const pNote = p.note ?? p.notes ?? '';
+          const rName = p.repName ?? p.rep_name ?? '';
+          const fId = p.fundId ?? p.fund_id ?? null;
+          const cAt = p.createdAt ?? p.created_at ?? new Date().toISOString();
+          const isEd = Boolean(p.isEdited ?? p.is_edited);
+
+          if (cId) affectedContractIds.add(cId);
+
+          paymentUpsertsForFileDb.push({
+            id: p.id,
+            contractId: cId,
+            customerName: cName,
+            amount: amt,
+            amountPaid: amt,
+            paymentDate: pDate,
+            note: pNote,
+            repName: rName,
+            fundId: fId,
+            createdAt: cAt,
+            isEdited: isEd,
+          });
+
+          return {
+            id: String(p.id),
+            contract_id: String(cId),
+            customer_name: String(cName),
+            amount: amt,
+            amount_paid: amt,
+            payment_date: String(pDate),
+            note: String(pNote),
+            rep_name: String(rName),
+            fund_id: fId ? String(fId) : null,
+            created_at: String(cAt),
+            is_edited: isEd,
+          };
+        }).filter((r): r is NonNullable<typeof r> => Boolean(r && r.id));
+
+        const uniquePaymentRowsMap = new Map<string, any>();
+        for (const row of paymentRows) {
+          if (row && row.id) {
+            uniquePaymentRowsMap.set(row.id, row);
+          }
+        }
+        const dedupedPaymentRows = Array.from(uniquePaymentRowsMap.values());
+
+        if (dedupedPaymentRows.length === 0) {
+          for (const act of paymentActions) {
+            if (act?.id) processedIds.push(act.id);
+          }
+        } else if (dedupedPaymentRows.length > 0) {
+          try {
+            await execPgWrite(`
+              INSERT INTO payments (
+                id, contract_id, customer_name, amount, amount_paid,
+                payment_date, note, rep_name, fund_id, created_at, is_edited
+              )
+              SELECT
+                x.id,
+                x.contract_id,
+                x.customer_name,
+                COALESCE(x.amount, 0),
+                COALESCE(x.amount_paid, x.amount, 0),
+                x.payment_date,
+                x.note,
+                x.rep_name,
+                x.fund_id,
+                COALESCE(x.created_at, NOW()::text),
+                COALESCE(x.is_edited, false)
+              FROM jsonb_to_recordset($1::jsonb) AS x(
+                id text,
+                contract_id text,
+                customer_name text,
+                amount double precision,
+                amount_paid double precision,
+                payment_date text,
+                note text,
+                rep_name text,
+                fund_id text,
+                created_at text,
+                is_edited boolean
+              )
+              ON CONFLICT (id) DO UPDATE SET
+                contract_id = COALESCE(NULLIF(EXCLUDED.contract_id, ''), payments.contract_id),
+                customer_name = COALESCE(NULLIF(EXCLUDED.customer_name, ''), payments.customer_name),
+                amount = EXCLUDED.amount,
+                amount_paid = EXCLUDED.amount_paid,
+                payment_date = COALESCE(NULLIF(EXCLUDED.payment_date, ''), payments.payment_date),
+                note = COALESCE(EXCLUDED.note, payments.note),
+                rep_name = COALESCE(NULLIF(EXCLUDED.rep_name, ''), payments.rep_name),
+                fund_id = COALESCE(EXCLUDED.fund_id, payments.fund_id),
+                is_edited = EXCLUDED.is_edited
+            `, [JSON.stringify(dedupedPaymentRows)]);
+
+            for (const pObj of paymentUpsertsForFileDb) {
+              try {
+                fileDb.upsert("payments", pObj);
+              } catch (e) {}
+            }
+
+            for (const row of dedupedPaymentRows) {
+              if (row.amount > 0) {
+                const targetFundId = await resolveFundIdForPayment(row.fund_id, row.contract_id);
+                if (targetFundId) {
+                  await recordPaymentFundAdjustment(
+                    row.id,
+                    targetFundId,
+                    row.amount,
+                    row.customer_name || '',
+                    row.rep_name || '',
+                    row.payment_date || '',
+                    false
+                  ).catch(() => {});
+                }
+              }
+            }
+
+            for (const act of paymentActions) {
+              if (act?.id) processedIds.push(act.id);
+            }
+          } catch (bulkPayErr) {
+            console.warn('[Beacon Sync] Bulk payment upsert error, running fallback:', bulkPayErr);
+            for (const act of paymentActions) {
               try {
                 const ok = await processSingleSyncAction(act, true);
                 if (ok && act?.id) processedIds.push(act.id);
@@ -10667,12 +10738,13 @@ async function startServer() {
                 ELSE 'active'
               END
             FROM (
-              SELECT contract_id, SUM(amount_paid) as sum_paid
+              SELECT TRIM(contract_id) AS contract_id, SUM(${pgPaymentAmtExpr('payments')}) as sum_paid
               FROM payments
-              WHERE contract_id = ANY($1)
-              GROUP BY contract_id
+              WHERE TRIM(COALESCE(contract_id, '')) = ANY($1)
+                AND ${pgActivePaymentsWhere('payments')}
+              GROUP BY TRIM(contract_id)
             ) p
-            WHERE c.id = p.contract_id AND c.id = ANY($1)
+            WHERE TRIM(c.id) = p.contract_id AND c.id = ANY($1)
           `, [cIds]).catch(() => {});
 
           await executePg(`
@@ -10681,8 +10753,9 @@ async function startServer() {
               total_paid = 0,
               remaining_balance = GREATEST(0, total_price - advance_payment),
               status = CASE WHEN (total_price - advance_payment) <= 0 THEN 'completed' ELSE 'active' END
-            WHERE id = ANY($1) AND NOT EXISTS (SELECT 1 FROM payments WHERE contract_id = sales.id)
+            WHERE id = ANY($1) AND NOT EXISTS (SELECT 1 FROM payments p WHERE p.contract_id = sales.id AND ${pgActivePaymentsWhere('p')})
           `, [cIds]).catch(() => {});
+          await syncContractBalancesInPgAndFileDb(cIds).catch(() => {});
         } catch (balErr) {}
       }
 

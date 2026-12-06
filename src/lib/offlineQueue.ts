@@ -765,8 +765,8 @@ export async function addToPendingQueue(type: string, payload: any): Promise<Pen
     }, 1500);
   }
 
-  // 4. Schedule idle verification re-query so when user stops typing/saving (سكون), it audits matches against server
-  scheduleIdleVerification(600);
+  // 4. Schedule idle verification re-query after initial save/flush window settles
+  scheduleIdleVerification(2200);
 
   return action;
 }
@@ -1125,7 +1125,7 @@ async function executeActionViaRestEndpoint(action: PendingAction): Promise<bool
       return false;
     }
     const data = await res.json().catch(() => null);
-    if (!data || data.error) {
+    if (!data || data.error || data.success === false) {
       return false;
     }
     return true;
@@ -1205,10 +1205,12 @@ export async function flushPendingQueue(): Promise<{ flushed: number; remaining:
           const ct = (response.headers?.get('content-type') || '').toLowerCase();
           if (!ct.includes('text/html')) {
             const data = await response.json().catch(() => null);
-            if (data && Array.isArray(data.processedIds)) {
-              processedIdsFromBatch.push(...data.processedIds);
-            } else if (data && data.success) {
-              processedIdsFromBatch.push(...batchSlice.map((a) => a.id));
+            if (data && data.success !== false && !data.error) {
+              if (Array.isArray(data.processedIds)) {
+                processedIdsFromBatch.push(...data.processedIds);
+              } else if (data.success) {
+                processedIdsFromBatch.push(...batchSlice.map((a) => a.id));
+              }
             } else if (data?.error) {
               lastBatchErrorMsg = String(data.error);
             }
@@ -1398,8 +1400,22 @@ export async function flushPendingQueue(): Promise<{ flushed: number; remaining:
 
     if (verifiedSyncedIds.length > 0) {
       console.log(`[Offline Sync Engine] Successfully synchronized & uploaded ${verifiedSyncedIds.length} records.`);
-      // Clear _syncStatus and _unsynced flags across both sami_offline_payments and main local caches
-      const cacheKeysToClean = ['sami_offline_payments', 'sami_cache_payments', 'sami_cache_contracts', 'sami_cache_appointments'];
+      // Clear _syncStatus and _unsynced flags across offline payments and all main local caches
+      const cacheKeysToClean = [
+        'sami_offline_payments',
+        'sami_cache_payments',
+        'sami_cache_contracts',
+        'sami_cache_appointments',
+        'sami_cache_inventory',
+        'sami_cache_reps',
+        'sami_cache_funds',
+        'sami_cache_customer_lists',
+        'sami_cache_fund_transactions',
+        'sami_cache_employees',
+        'sami_cache_employee_transactions',
+        'sami_cache_payment_conflicts',
+        'sami_cache_customers',
+      ];
       for (const cacheKey of cacheKeysToClean) {
         try {
           const raw = localStorage.getItem(cacheKey);

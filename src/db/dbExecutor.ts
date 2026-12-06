@@ -182,6 +182,8 @@ export async function executePgStrict(sql: string, params: any[] = []): Promise<
       lastPgFailureAt = Date.now();
       lastFailureCooldownMs = isAuthOrAclError(e) ? PG_AUTH_RETRY_COOLDOWN_MS : PG_RETRY_COOLDOWN_MS;
       resetPool();
+    } else {
+      console.error('[PG Strict Error]', sanitizePgError(e), '| SQL:', String(sql).replace(/\s+/g, ' ').trim().slice(0, 220));
     }
     throw e;
   } finally {
@@ -208,8 +210,10 @@ export async function executePg(sql: string, params: any[] = []): Promise<any[]>
       lastPgFailureAt = Date.now();
       lastFailureCooldownMs = isAuthOrAclError(e) ? PG_AUTH_RETRY_COOLDOWN_MS : PG_RETRY_COOLDOWN_MS;
       resetPool();
+    } else {
+      console.error('[PG Query Error]', sanitizePgError(e), '| SQL:', String(sql).replace(/\s+/g, ' ').trim().slice(0, 220));
     }
-    // Silently return empty array on connection or query error to allow local fileDb fallback
+    // Return empty array on non-strict callers to allow optional local fileDb fallback
     return [];
   } finally {
     pgSemaphore.release();

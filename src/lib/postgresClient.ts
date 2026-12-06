@@ -457,16 +457,30 @@ function mergeRemoteWithPendingLocal<T extends { id?: string; name?: string }>(t
     const existingLocal = getLocalCache<T>(tableName);
     const deletedSet = getDeletedRecordIds();
     
-    // Identify IDs that are pending deletion or pending creation in the offline queue
+    // Identify IDs that are pending deletion, creation, or update in the offline queue
     const pendingDeleteIds = new Set<string>();
     const pendingCreateIds = new Set<string>();
+    const pendingUpdateIds = new Set<string>();
     for (const act of pendingActions) {
       if (act.type?.startsWith('DELETE_') || act.type?.endsWith('_DELETE')) {
         const docId = typeof act.payload === 'string' ? act.payload : act.payload?.id;
-        if (docId && docId !== 'rep-1') pendingDeleteIds.add(docId);
-      } else if (act.type?.startsWith('CREATE_') || act.type?.endsWith('_CREATE') || act.type === 'ADD_PAYMENT') {
+        if (docId && docId !== 'rep-1') pendingDeleteIds.add(String(docId));
+      } else if (
+        act.type?.startsWith('CREATE_') ||
+        act.type?.endsWith('_CREATE') ||
+        act.type === 'ADD_PAYMENT' ||
+        act.type === 'ADD_SALE' ||
+        act.type === 'RECORD_PAYMENT'
+      ) {
         const docId = act.payload?.id;
-        if (docId) pendingCreateIds.add(docId);
+        if (docId) pendingCreateIds.add(String(docId));
+      } else if (
+        act.type?.startsWith('UPDATE_') ||
+        act.type?.endsWith('_UPDATE') ||
+        act.type === 'RESOLVE_PAYMENT_CONFLICT'
+      ) {
+        const docId = act.payload?.id;
+        if (docId) pendingUpdateIds.add(String(docId));
       }
     }
     
@@ -509,7 +523,12 @@ function mergeRemoteWithPendingLocal<T extends { id?: string; name?: string }>(t
                 }
               }
             }
-            if (mergedItem && (mergedItem._unsynced || mergedItem._syncStatus === 'pending') && !pendingCreateIds.has(String(item.id))) {
+            if (
+              mergedItem &&
+              (mergedItem._unsynced || mergedItem._syncStatus === 'pending') &&
+              !pendingCreateIds.has(String(item.id)) &&
+              !pendingUpdateIds.has(String(item.id))
+            ) {
               mergedItem = { ...mergedItem, _unsynced: false, _syncStatus: 'synced' };
             }
             map.set(item.id, mergedItem);
@@ -517,10 +536,20 @@ function mergeRemoteWithPendingLocal<T extends { id?: string; name?: string }>(t
         }
       }
 
-      // 2. Preserve active local items missing from server ONLY if pending offline creation/sync
+      // 2. Preserve active local items missing from server ONLY if pending offline creation/update/sync
       if (Array.isArray(existingLocal)) {
         for (const item of existingLocal) {
-          if (item && item.id && (item.id === 'rep-1' || pendingCreateIds.has(item.id) || ((item as any)._unsynced === true && !pendingDeleteIds.has(item.id) && !deletedSet.has(item.id)))) {
+          const itemIdStr = item?.id ? String(item.id) : '';
+          if (
+            item &&
+            itemIdStr &&
+            (itemIdStr === 'rep-1' ||
+              pendingCreateIds.has(itemIdStr) ||
+              pendingUpdateIds.has(itemIdStr) ||
+              (((item as any)._unsynced === true || (item as any)._syncStatus === 'pending') &&
+                !pendingDeleteIds.has(itemIdStr) &&
+                !deletedSet.has(itemIdStr)))
+          ) {
             if (!map.has(item.id)) {
               map.set(item.id, item);
             }
@@ -575,14 +604,14 @@ function mergeRemoteWithPendingLocal<T extends { id?: string; name?: string }>(t
         continue;
       }
 
-      if (tableName === 'contracts' && (type === 'CREATE_CONTRACT' || type === 'UPDATE_CONTRACT')) {
+      if (tableName === 'contracts' && (type === 'CREATE_CONTRACT' || type === 'UPDATE_CONTRACT' || type === 'ADD_SALE' || type === 'UPDATE_SALE')) {
         const cName = (payload.customerName || payload.customer_name || '').trim();
         const pId = String(payload.id || '');
         if (pId && cName && !pId.startsWith('pay_') && !pId.startsWith('fund_') && !pId.startsWith('emp_') && !pId.startsWith('item_') && !pId.startsWith('ft_') && !pId.startsWith('emptx_') && !pId.startsWith('conflict_')) {
           const existing = map.get(payload.id) || {};
           map.set(payload.id, { ...existing, ...payload });
         }
-      } else if (tableName === 'payments' && (type === 'CREATE_PAYMENT' || type === 'UPDATE_PAYMENT')) {
+      } else if (tableName === 'payments' && (type === 'CREATE_PAYMENT' || type === 'UPDATE_PAYMENT' || type === 'RECORD_PAYMENT' || type === 'ADD_PAYMENT')) {
         const pId = String(payload.id || '');
         const amt = Number(payload.amountPaid ?? payload.amount_paid ?? payload.amount) || 0;
         if (pId && amt > 0 && !pId.startsWith('contract_') && !pId.startsWith('emp_') && !pId.startsWith('item_') && !pId.startsWith('fund_')) {
@@ -1392,6 +1421,52 @@ export async function auditAndRequeueUnsyncedContracts(): Promise<number> {
   }
 }
 
+/**
+ * Audits remaining local caches (inventory, reps, funds, customer_lists, employees, transactions, appointments)
+ * so any unsynced offline records are guaranteed to be present in the pending queue.
+ */
+export async function auditAndRequeueOtherUnsyncedRecords(): Promise<number> {
+  try {
+    const pendingQueue = getPendingQueueSync();
+    const deletedSet = getDeletedRecordIds();
+    const tableConfigs: Array<{ table: string; actionType: string; matchTypes: string[] }> = [
+      { table: 'inventory', actionType: 'CREATE_INVENTORY', matchTypes: ['CREATE_INVENTORY', 'UPDATE_INVENTORY'] },
+      { table: 'reps', actionType: 'CREATE_REP', matchTypes: ['CREATE_REP', 'UPDATE_REP'] },
+      { table: 'funds', actionType: 'CREATE_FUND', matchTypes: ['CREATE_FUND', 'UPDATE_FUND'] },
+      { table: 'customer_lists', actionType: 'CREATE_CUSTOMER_LIST', matchTypes: ['CREATE_CUSTOMER_LIST', 'UPDATE_CUSTOMER_LIST'] },
+      { table: 'employees', actionType: 'CREATE_EMPLOYEE', matchTypes: ['CREATE_EMPLOYEE', 'UPDATE_EMPLOYEE'] },
+      { table: 'fund_transactions', actionType: 'CREATE_FUND_TRANSACTION', matchTypes: ['CREATE_FUND_TRANSACTION', 'CREATE_FUND_TX', 'UPDATE_FUND_TRANSACTION', 'UPDATE_FUND_TX'] },
+      { table: 'employee_transactions', actionType: 'CREATE_EMPLOYEE_TRANSACTION', matchTypes: ['CREATE_EMPLOYEE_TRANSACTION', 'CREATE_EMPLOYEE_TX', 'UPDATE_EMPLOYEE_TRANSACTION', 'UPDATE_EMPLOYEE_TX'] },
+      { table: 'appointments', actionType: 'APPOINTMENT_CREATE', matchTypes: ['CREATE_APPOINTMENT', 'APPOINTMENT_CREATE', 'UPDATE_APPOINTMENT', 'APPOINTMENT_UPDATE'] },
+    ];
+
+    let count = 0;
+    for (const cfg of tableConfigs) {
+      const localRows = getLocalCache<any>(cfg.table);
+      if (!Array.isArray(localRows) || localRows.length === 0) continue;
+      const queuedIds = new Set(
+        pendingQueue
+          .filter((act) => cfg.matchTypes.includes(act.type))
+          .map((act) => act.payload?.id || (typeof act.payload === 'string' ? act.payload : null))
+          .filter(Boolean)
+          .map(String)
+      );
+      for (const row of localRows) {
+        if (!row || !row.id) continue;
+        const rid = String(row.id);
+        if (deletedSet.has(rid) || queuedIds.has(rid)) continue;
+        if (row._unsynced === true || row._syncStatus === 'pending') {
+          await addToPendingQueue(cfg.actionType, row);
+          count++;
+        }
+      }
+    }
+    return count;
+  } catch (e) {
+    return 0;
+  }
+}
+
 // Auto-check on initialization
 if (typeof window !== 'undefined') {
   setTimeout(() => {
@@ -1975,46 +2050,52 @@ async function saveToPostgres(endpoint: string, method: string = 'POST', data?: 
     }, 15000).catch(() => null);
 
     // 2. Table resolution and verification
-    const rawTable = endpoint.split('/')[0].replace('-', '_');
-    const tableName = rawTable === 'funds' ? 'cash_funds' : rawTable === 'inventory' ? 'inventory_items' : rawTable;
+    const rawTable = endpoint.split('/')[0].replace(/-/g, '_');
     const docId = endpoint.split('/')[1] || data?.id;
-    const dbPayload = data ? toDbRow(rawTable, data) : undefined;
 
     let writeSucceeded = false;
-    const ct = res?.headers?.get('content-type') || '';
+    let resData: any = null;
+    const ct = (res?.headers?.get('content-type') || '').toLowerCase();
     if (res && res.ok && res.status >= 200 && res.status < 300 && !ct.includes('text/html')) {
-      writeSucceeded = true;
-    }
-
-    // Primary REST call status check
-
-    if (writeSucceeded && pendingActionRef) {
-      if (docId && (rawTable === 'payments' || rawTable === 'contracts' || rawTable === 'appointments')) {
-        try {
-          const cached = getLocalCache<any>(rawTable);
-          let modified = false;
-          for (const rec of cached) {
-            if (rec && String(rec.id) === String(docId) && (rec._unsynced || rec._syncStatus === 'pending')) {
-              rec._unsynced = false;
-              rec._syncStatus = 'synced';
-              modified = true;
-            }
-          }
-          if (modified) setLocalCache(rawTable, cached);
-        } catch (e) {}
-      }
-      if (typeof pendingActionRef === 'string') {
-        await removeFromPendingQueue(pendingActionRef).catch(() => {});
-      } else if (typeof pendingActionRef.then === 'function') {
-        const act = await pendingActionRef.catch(() => null);
-        if (act?.id) {
-          await removeFromPendingQueue(act.id).catch(() => {});
+      if (res.status === 204) {
+        writeSucceeded = true;
+        resData = { success: true };
+      } else {
+        resData = await res.json().catch(() => null);
+        if (resData && resData.success !== false && !resData.error) {
+          writeSucceeded = true;
         }
       }
     }
 
-    if (res && res.ok) {
-      return await res.json().catch(() => ({}));
+    if (writeSucceeded) {
+      if (docId) {
+        try {
+          const cached = getLocalCache<any>(rawTable);
+          if (Array.isArray(cached) && cached.length > 0) {
+            let modified = false;
+            for (const rec of cached) {
+              if (rec && String(rec.id) === String(docId) && (rec._unsynced || rec._syncStatus === 'pending')) {
+                rec._unsynced = false;
+                rec._syncStatus = 'synced';
+                modified = true;
+              }
+            }
+            if (modified) setLocalCache(rawTable, cached);
+          }
+        } catch (e) {}
+      }
+      if (pendingActionRef) {
+        if (typeof pendingActionRef === 'string') {
+          await removeFromPendingQueue(pendingActionRef).catch(() => {});
+        } else if (typeof pendingActionRef.then === 'function') {
+          const act = await pendingActionRef.catch(() => null);
+          if (act?.id) {
+            await removeFromPendingQueue(act.id).catch(() => {});
+          }
+        }
+      }
+      return resData || {};
     }
   } catch (e) {
     console.warn(`Database write notice for ${endpoint}:`, e);
@@ -2046,10 +2127,11 @@ export async function reconcileAllLocalWithDatabase(options?: {
       await new Promise((resolve) => setTimeout(resolve, 300));
     }
 
-    // 0. Audit local cache and ensure any offline payments/contracts are queued
+    // 0. Audit local cache and ensure any offline payments/contracts/records are queued
     try {
       await auditAndRequeueUnsyncedPayments();
       await auditAndRequeueUnsyncedContracts();
+      await auditAndRequeueOtherUnsyncedRecords();
     } catch (e) {}
 
     // 1. Flush any pending offline queue first
@@ -2153,7 +2235,19 @@ export async function reconcileAllLocalWithDatabase(options?: {
         );
         const serverDeletedSet = new Set((Array.isArray(data.deletedRecordIds) ? data.deletedRecordIds : []).map(String));
         const activeServerIds: string[] = [];
-        for (const arr of [data.contracts, data.customers, data.payments]) {
+        for (const arr of [
+          data.contracts,
+          data.customers,
+          data.payments,
+          data.inventory,
+          data.reps,
+          data.funds,
+          data.customerLists,
+          data.employees,
+          data.fundTransactions,
+          data.employeeTransactions,
+          data.appointments,
+        ]) {
           if (Array.isArray(arr)) {
             for (const row of arr) {
               if (row?.id && !pendingDeletes.has(String(row.id)) && !serverDeletedSet.has(String(row.id))) {
@@ -3135,13 +3229,15 @@ export const addContractToDatabase = async (contract: any, quantityDeducted: num
     totalPaid: Number(contract.totalPaid) || 0,
     repName: contract.repName || '',
     createdAt: contract.createdAt || new Date().toISOString(),
+    _unsynced: true,
+    _syncStatus: 'pending',
   };
 
   unmarkRecordAsDeleted(id);
   updateLocalCacheItem('contracts', payload);
   resequenceLocalContractsCache(true);
-  const qPromise = addToPendingQueue('CREATE_CONTRACT', payload);
-  const savePromise = saveToPostgres('contracts', 'POST', payload, qPromise);
+  const qAct = await addToPendingQueue('CREATE_CONTRACT', payload);
+  const savePromise = saveToPostgres('contracts', 'POST', payload, qAct?.id);
   const custSyncPromise = cleanName ? syncCustomerSummaryToPostgres(cleanName) : Promise.resolve();
 
   let invPromiseAll: any = null;
@@ -3151,18 +3247,18 @@ export const addContractToDatabase = async (contract: any, quantityDeducted: num
     if (item) {
       const currentQty = Number(item.quantity) || 0;
       const newQty = Math.max(0, currentQty - (quantityDeducted || Number(payload.itemQuantity) || 1));
-      const updatedItem = { ...item, quantity: newQty };
+      const updatedItem = { ...item, quantity: newQty, _unsynced: true, _syncStatus: 'pending' };
       updateLocalCacheItem('inventory', updatedItem);
-      const invPromise = addToPendingQueue('UPDATE_INVENTORY', { id: item.id, quantity: newQty });
-      invPromiseAll = saveToPostgres(`inventory/${item.id}`, 'PUT', { quantity: newQty }, invPromise);
+      const invAct = await addToPendingQueue('UPDATE_INVENTORY', { id: item.id, quantity: newQty });
+      invPromiseAll = saveToPostgres(`inventory/${item.id}`, 'PUT', { quantity: newQty }, invAct?.id);
     }
   }
 
-  // Await saving to database with a 2-second timeout race limit
+  // Await saving to database with a 5-second timeout race limit
   // Guarantees data is committed before modal closes on active connection
   await Promise.race([
     Promise.all([savePromise, custSyncPromise, invPromiseAll]),
-    new Promise((resolve) => setTimeout(resolve, 2000)),
+    new Promise((resolve) => setTimeout(resolve, 5000)),
   ]);
 };
 export const addContractToFirestore = addContractToDatabase;
@@ -3235,11 +3331,13 @@ export const updateContractInDatabase = async (id: string | any, updates?: any, 
     }
   }
 
-  const merged = existing ? { ...existing, ...payload } : payload;
+  const merged = existing
+    ? { ...existing, ...payload, _unsynced: true, _syncStatus: 'pending' }
+    : { ...payload, _unsynced: true, _syncStatus: 'pending' };
 
   unmarkRecordAsDeleted(docId);
   updateLocalCacheItem('contracts', merged);
-  const qPromise = addToPendingQueue('UPDATE_CONTRACT', payload);
+  const qAct = await addToPendingQueue('UPDATE_CONTRACT', payload);
   const custPromise = matchedCustomer
     ? fetchWithFallback(`/api/customers/${matchedCustomer.id}`, {
         method: 'PUT',
@@ -3276,8 +3374,8 @@ export const updateContractInDatabase = async (id: string | any, updates?: any, 
   }
 
   await Promise.race([
-    Promise.all([saveToPostgres(`contracts/${docId}`, 'PUT', payload, qPromise), custPromise, custSummaryPromise, prevCustSyncPromise]),
-    new Promise((resolve) => setTimeout(resolve, hasLocationChange ? 8000 : 2000)),
+    Promise.all([saveToPostgres(`contracts/${docId}`, 'PUT', payload, qAct?.id), custPromise, custSummaryPromise, prevCustSyncPromise]),
+    new Promise((resolve) => setTimeout(resolve, hasLocationChange ? 8000 : 5000)),
   ]);
 };
 export const updateContractInFirestore = updateContractInDatabase;
@@ -3410,6 +3508,8 @@ export const recordPaymentInDatabase = async (arg1: any, arg2?: any, arg3?: any,
     latitude: pLat,
     longitude: pLng,
     createdAt: paymentRecord.createdAt || new Date().toISOString(),
+    _unsynced: true,
+    _syncStatus: 'pending',
   };
 
   unmarkRecordAsDeleted(id);
@@ -3419,6 +3519,7 @@ export const recordPaymentInDatabase = async (arg1: any, arg2?: any, arg3?: any,
   // Instantly reflect installment in local funds and fund transactions authoritatively
   if (resolvedFundId && numAmount > 0) {
     const ftId = `ft_pay_${id}`;
+    unmarkRecordAsDeleted(ftId);
     const txObj = {
       id: ftId,
       fundId: resolvedFundId,
@@ -3427,6 +3528,8 @@ export const recordPaymentInDatabase = async (arg1: any, arg2?: any, arg3?: any,
       note: `تسديد قسط زبون: ${custName}`,
       repName: payload.repName || '',
       createdAt: payload.paymentDate || payload.createdAt || new Date().toISOString(),
+      _unsynced: true,
+      _syncStatus: 'pending',
     };
     updateLocalCacheItem('fund_transactions', txObj);
     recalculateLocalFundBalances(true);
@@ -3452,6 +3555,8 @@ export const recordPaymentInDatabase = async (arg1: any, arg2?: any, arg3?: any,
         remainingBalance: newRemaining,
         status: newStatus,
         lastPaymentDate: payload.paymentDate,
+        _unsynced: true,
+        _syncStatus: 'pending',
       };
 
       // Automatically update customer's GPS location from payment location if available
@@ -3552,14 +3657,19 @@ export const updatePaymentInDatabase = async (
       note: payload.note !== undefined ? payload.note : existingFt.note,
       repName: payload.repName !== undefined ? payload.repName : existingFt.repName,
       createdAt: payload.paymentDate ? `${payload.paymentDate}T12:00:00.000Z` : existingFt.createdAt,
+      _unsynced: true,
+      _syncStatus: 'pending',
     });
   }
 
-  const merged = existing ? { ...existing, ...payload } : payload;
+  const merged = existing
+    ? { ...existing, ...payload, _unsynced: true, _syncStatus: 'pending' }
+    : { ...payload, _unsynced: true, _syncStatus: 'pending' };
+  unmarkRecordAsDeleted(docId);
   updateLocalCacheItem('payments', merged);
 
-  const payPromise = addToPendingQueue('UPDATE_PAYMENT', payload);
-  const savePayPromise = saveToPostgres(`payments/${docId}`, 'PUT', payload, payPromise);
+  const payAct = await addToPendingQueue('UPDATE_PAYMENT', payload);
+  const savePayPromise = saveToPostgres(`payments/${docId}`, 'PUT', payload, payAct?.id);
 
   const allContracts = Array.isArray(maybeContracts)
     ? maybeContracts
@@ -3601,11 +3711,13 @@ export const updatePaymentInDatabase = async (
         remainingBalance: newRemaining,
         status: newStatus,
         lastPaymentDate: newLastPaymentDate,
+        _unsynced: true,
+        _syncStatus: 'pending',
       };
 
       updateLocalCacheItem('contracts', updatedContract);
-      const cPromise = addToPendingQueue('UPDATE_CONTRACT', updatedContract);
-      saveContractPromise = saveToPostgres(`contracts/${target.id}`, 'PUT', updatedContract, cPromise);
+      const cAct = await addToPendingQueue('UPDATE_CONTRACT', updatedContract);
+      saveContractPromise = saveToPostgres(`contracts/${target.id}`, 'PUT', updatedContract, cAct?.id);
     }
   }
 
@@ -3614,7 +3726,7 @@ export const updatePaymentInDatabase = async (
 
   await Promise.race([
     Promise.all([savePayPromise, saveContractPromise, custSummaryPromise]),
-    new Promise((resolve) => setTimeout(resolve, 2000)),
+    new Promise((resolve) => setTimeout(resolve, 5000)),
   ]);
 
   notifySubscribersRefresh();
@@ -3976,10 +4088,14 @@ export const updateMultiplePaymentsDateInFirestore = updateMultiplePaymentsDateI
 export const addInventoryItemToDatabase = async (item: any, ..._rest: any[]) => {
   if (!item) return;
   const id = item.id || `item_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
-  const payload = { ...item, id };
+  const payload = { ...item, id, _unsynced: true, _syncStatus: 'pending' };
+  unmarkRecordAsDeleted(id);
   updateLocalCacheItem('inventory', payload);
-  const qPromise = addToPendingQueue('CREATE_INVENTORY', payload);
-  saveToPostgres('inventory', 'POST', payload, qPromise);
+  const qAct = await addToPendingQueue('CREATE_INVENTORY', payload);
+  await Promise.race([
+    saveToPostgres('inventory', 'POST', payload, qAct?.id),
+    new Promise((resolve) => setTimeout(resolve, 4000)),
+  ]);
 };
 export const addInventoryItemToFirestore = addInventoryItemToDatabase;
 
@@ -3990,11 +4106,17 @@ export const updateInventoryItemInDatabase = async (id: string | any, updates?: 
 
   const current = getLocalCache<any>('inventory');
   const existing = current.find((i) => i.id === docId);
-  const merged = existing ? { ...existing, ...payload } : payload;
+  const merged = existing
+    ? { ...existing, ...payload, _unsynced: true, _syncStatus: 'pending' }
+    : { ...payload, _unsynced: true, _syncStatus: 'pending' };
 
+  unmarkRecordAsDeleted(docId);
   updateLocalCacheItem('inventory', merged);
-  const qPromise = addToPendingQueue('UPDATE_INVENTORY', payload);
-  saveToPostgres(`inventory/${docId}`, 'PUT', payload, qPromise);
+  const qAct = await addToPendingQueue('UPDATE_INVENTORY', payload);
+  await Promise.race([
+    saveToPostgres(`inventory/${docId}`, 'PUT', payload, qAct?.id),
+    new Promise((resolve) => setTimeout(resolve, 4000)),
+  ]);
 };
 export const updateInventoryItemInFirestore = updateInventoryItemInDatabase;
 
@@ -4003,8 +4125,11 @@ export const deleteInventoryItemFromDatabase = async (id: string | any, ..._rest
   if (!docId) return;
   markRecordAsDeleted(docId, 'inventory');
   removeLocalCacheItem('inventory', docId);
-  const qPromise = addToPendingQueue('DELETE_INVENTORY', { id: docId });
-  saveToPostgres(`inventory/${docId}`, 'DELETE', undefined, qPromise);
+  const qAct = await addToPendingQueue('DELETE_INVENTORY', { id: docId });
+  await Promise.race([
+    saveToPostgres(`inventory/${docId}`, 'DELETE', undefined, qAct?.id),
+    new Promise((resolve) => setTimeout(resolve, 4000)),
+  ]);
 };
 export const deleteInventoryItemFromFirestore = deleteInventoryItemFromDatabase;
 
@@ -4012,10 +4137,14 @@ export const deleteInventoryItemFromFirestore = deleteInventoryItemFromDatabase;
 export const addRepToDatabase = async (rep: any, ..._rest: any[]) => {
   if (!rep) return;
   const id = rep.id || `rep_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
-  const payload = { ...rep, id };
+  const payload = { ...rep, id, _unsynced: true, _syncStatus: 'pending' };
+  unmarkRecordAsDeleted(id);
   updateLocalCacheItem('reps', payload);
-  const qPromise = addToPendingQueue('CREATE_REP', payload);
-  saveToPostgres('reps', 'POST', payload, qPromise);
+  const qAct = await addToPendingQueue('CREATE_REP', payload);
+  await Promise.race([
+    saveToPostgres('reps', 'POST', payload, qAct?.id),
+    new Promise((resolve) => setTimeout(resolve, 4000)),
+  ]);
 };
 export const addRepToFirestore = addRepToDatabase;
 
@@ -4026,11 +4155,17 @@ export const updateRepInDatabase = async (id: string | any, updates?: any, ..._r
 
   const current = getLocalCache<any>('reps');
   const existing = current.find((r) => r.id === docId);
-  const merged = existing ? { ...existing, ...payload } : payload;
+  const merged = existing
+    ? { ...existing, ...payload, _unsynced: true, _syncStatus: 'pending' }
+    : { ...payload, _unsynced: true, _syncStatus: 'pending' };
 
+  unmarkRecordAsDeleted(docId);
   updateLocalCacheItem('reps', merged);
-  const qPromise = addToPendingQueue('UPDATE_REP', merged);
-  saveToPostgres(`reps/${docId}`, 'PUT', merged, qPromise);
+  const qAct = await addToPendingQueue('UPDATE_REP', merged);
+  await Promise.race([
+    saveToPostgres(`reps/${docId}`, 'PUT', merged, qAct?.id),
+    new Promise((resolve) => setTimeout(resolve, 4000)),
+  ]);
 };
 export const updateRepInFirestore = updateRepInDatabase;
 
@@ -4039,8 +4174,11 @@ export const deleteRepFromDatabase = async (id: string | any, ..._rest: any[]) =
   if (!docId) return;
   markRecordAsDeleted(docId, 'reps');
   removeLocalCacheItem('reps', docId);
-  const qPromise = addToPendingQueue('DELETE_REP', { id: docId });
-  saveToPostgres(`reps/${docId}`, 'DELETE', undefined, qPromise);
+  const qAct = await addToPendingQueue('DELETE_REP', { id: docId });
+  await Promise.race([
+    saveToPostgres(`reps/${docId}`, 'DELETE', undefined, qAct?.id),
+    new Promise((resolve) => setTimeout(resolve, 4000)),
+  ]);
 };
 export const deleteRepFromFirestore = deleteRepFromDatabase;
 
@@ -4050,12 +4188,15 @@ export const addFundToDatabase = async (fund: any, ..._rest: any[]) => {
   const current = getLocalCache<any>('funds');
   const id = fund.id || `fund_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
   const orderIndex = fund.orderIndex !== undefined ? Number(fund.orderIndex) : current.length;
-  const payload = { ...fund, id, orderIndex };
+  const payload = { ...fund, id, orderIndex, _unsynced: true, _syncStatus: 'pending' };
+  unmarkRecordAsDeleted(id);
   updateLocalCacheItem('funds', payload);
 
+  let txSavePromise: Promise<any> = Promise.resolve();
   const initBal = Number(payload.balance) || 0;
   if (initBal > 0) {
-    const initId = `ft_init_${id}_${Date.now()}`;
+    const initId = `ft_init_${id}`;
+    unmarkRecordAsDeleted(initId);
     const txObj = {
       id: initId,
       fundId: id,
@@ -4064,16 +4205,22 @@ export const addFundToDatabase = async (fund: any, ..._rest: any[]) => {
       note: 'رصيد افتتاحي للصندوق',
       repName: 'الإدارة',
       createdAt: new Date().toISOString(),
+      _unsynced: true,
+      _syncStatus: 'pending',
     };
     updateLocalCacheItem('fund_transactions', txObj);
-    const txqPromise = addToPendingQueue('CREATE_FUND_TRANSACTION', txObj);
-    saveToPostgres('fund-transactions', 'POST', txObj, txqPromise);
+    const txAct = await addToPendingQueue('CREATE_FUND_TRANSACTION', txObj);
+    txSavePromise = saveToPostgres('fund-transactions', 'POST', txObj, txAct?.id);
   }
 
   recalculateLocalFundBalances(true);
 
-  const qPromise = addToPendingQueue('CREATE_FUND', payload);
-  saveToPostgres('funds', 'POST', payload, qPromise);
+  const qAct = await addToPendingQueue('CREATE_FUND', payload);
+  const fundSavePromise = saveToPostgres('funds', 'POST', payload, qAct?.id);
+  await Promise.race([
+    Promise.all([fundSavePromise, txSavePromise]),
+    new Promise((resolve) => setTimeout(resolve, 4000)),
+  ]);
 };
 export const addFundToFirestore = addFundToDatabase;
 
@@ -4084,8 +4231,13 @@ export const updateFundInDatabase = async (id: string | any, updates?: any, ..._
 
   const current = getLocalCache<any>('funds');
   const existing = current.find((f) => f.id === docId);
-  const merged = existing ? { ...existing, ...payload } : payload;
+  const merged = existing
+    ? { ...existing, ...payload, _unsynced: true, _syncStatus: 'pending' }
+    : { ...payload, _unsynced: true, _syncStatus: 'pending' };
 
+  unmarkRecordAsDeleted(docId);
+
+  let txSavePromise: Promise<any> = Promise.resolve();
   if (payload.balance !== undefined && payload.balance !== null && payload.balance !== '') {
     const targetBal = Number(payload.balance);
     if (!isNaN(targetBal)) {
@@ -4103,10 +4255,12 @@ export const updateFundInDatabase = async (id: string | any, updates?: any, ..._
           note: 'تعديل يدوي لرصيد الخزينة',
           repName: 'الإدارة',
           createdAt: new Date().toISOString(),
+          _unsynced: true,
+          _syncStatus: 'pending',
         };
         updateLocalCacheItem('fund_transactions', txObj);
-        const txqPromise = addToPendingQueue('CREATE_FUND_TRANSACTION', txObj);
-        saveToPostgres('fund-transactions', 'POST', txObj, txqPromise);
+        const txAct = await addToPendingQueue('CREATE_FUND_TRANSACTION', txObj);
+        txSavePromise = saveToPostgres('fund-transactions', 'POST', txObj, txAct?.id);
       }
     }
   }
@@ -4114,8 +4268,11 @@ export const updateFundInDatabase = async (id: string | any, updates?: any, ..._
   updateLocalCacheItem('funds', merged);
   recalculateLocalFundBalances(true);
 
-  const qPromise = addToPendingQueue('UPDATE_FUND', payload);
-  saveToPostgres(`funds/${docId}`, 'PUT', payload, qPromise);
+  const qAct = await addToPendingQueue('UPDATE_FUND', payload);
+  await Promise.race([
+    Promise.all([saveToPostgres(`funds/${docId}`, 'PUT', payload, qAct?.id), txSavePromise]),
+    new Promise((resolve) => setTimeout(resolve, 4000)),
+  ]);
 };
 export const updateFundInFirestore = updateFundInDatabase;
 
@@ -4136,8 +4293,11 @@ export const reorderFundsInDatabase = async (orderedIds: string[]) => {
   });
   setLocalCache('funds', reordered);
   notifySubscribersRefresh();
-  const qPromise = addToPendingQueue('REORDER_FUNDS', { orderedIds });
-  saveToPostgres('funds/reorder', 'POST', { orderedIds }, qPromise);
+  const qAct = await addToPendingQueue('REORDER_FUNDS', { orderedIds });
+  await Promise.race([
+    saveToPostgres('funds/reorder', 'POST', { orderedIds }, qAct?.id),
+    new Promise((resolve) => setTimeout(resolve, 4000)),
+  ]);
 };
 
 export const deleteFundFromDatabase = async (id: string | any, ..._rest: any[]) => {
@@ -4145,8 +4305,11 @@ export const deleteFundFromDatabase = async (id: string | any, ..._rest: any[]) 
   if (!docId) return;
   markRecordAsDeleted(docId, 'funds');
   removeLocalCacheItem('funds', docId);
-  const qPromise = addToPendingQueue('DELETE_FUND', { id: docId });
-  saveToPostgres(`funds/${docId}`, 'DELETE', undefined, qPromise);
+  const qAct = await addToPendingQueue('DELETE_FUND', { id: docId });
+  await Promise.race([
+    saveToPostgres(`funds/${docId}`, 'DELETE', undefined, qAct?.id),
+    new Promise((resolve) => setTimeout(resolve, 4000)),
+  ]);
 };
 export const deleteFundFromFirestore = deleteFundFromDatabase;
 
@@ -4156,11 +4319,15 @@ export const addCustomerListToDatabase = async (list: any, ..._rest: any[]) => {
   const current = getLocalCache<any>('customer_lists');
   const id = list.id || `list_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
   const orderIndex = list.orderIndex !== undefined ? Number(list.orderIndex) : current.length;
-  const payload = { ...list, id, orderIndex };
+  const payload = { ...list, id, orderIndex, _unsynced: true, _syncStatus: 'pending' };
+  unmarkRecordAsDeleted(id);
   updateLocalCacheItem('customer_lists', payload);
   resequenceLocalContractsCache(true);
-  const qPromise = addToPendingQueue('CREATE_CUSTOMER_LIST', payload);
-  saveToPostgres('customer-lists', 'POST', payload, qPromise);
+  const qAct = await addToPendingQueue('CREATE_CUSTOMER_LIST', payload);
+  await Promise.race([
+    saveToPostgres('customer-lists', 'POST', payload, qAct?.id),
+    new Promise((resolve) => setTimeout(resolve, 4000)),
+  ]);
 };
 export const addCustomerListToFirestore = addCustomerListToDatabase;
 
@@ -4173,14 +4340,18 @@ export const updateCustomerListInDatabase = async (id: string | any, updates?: a
   const existing = current.find((l) => l.id === docId);
   const tpl = payload.receiptTemplate || payload.receipt_template || existing?.receiptTemplate || existing?.receipt_template || 'template_1';
   const merged = existing
-    ? { ...existing, ...payload, receiptTemplate: tpl, receipt_template: tpl }
-    : { ...payload, receiptTemplate: tpl, receipt_template: tpl };
+    ? { ...existing, ...payload, receiptTemplate: tpl, receipt_template: tpl, _unsynced: true, _syncStatus: 'pending' }
+    : { ...payload, receiptTemplate: tpl, receipt_template: tpl, _unsynced: true, _syncStatus: 'pending' };
 
+  unmarkRecordAsDeleted(docId);
   updateLocalCacheItem('customer_lists', merged);
   resequenceLocalContractsCache(false);
-  const qPromise = addToPendingQueue('UPDATE_CUSTOMER_LIST', merged);
-  saveToPostgres(`customer-lists/${docId}`, 'PUT', merged, qPromise);
+  const qAct = await addToPendingQueue('UPDATE_CUSTOMER_LIST', merged);
   notifySubscribersRefresh();
+  await Promise.race([
+    saveToPostgres(`customer-lists/${docId}`, 'PUT', merged, qAct?.id),
+    new Promise((resolve) => setTimeout(resolve, 4000)),
+  ]);
 };
 export const updateCustomerListInFirestore = updateCustomerListInDatabase;
 
@@ -4202,8 +4373,11 @@ export const reorderCustomerListsInDatabase = async (orderedIds: string[]) => {
   setLocalCache('customer_lists', reordered);
   resequenceLocalContractsCache(false);
   notifySubscribersRefresh();
-  const qPromise = addToPendingQueue('REORDER_CUSTOMER_LISTS', { orderedIds });
-  saveToPostgres('customer-lists/reorder', 'POST', { orderedIds }, qPromise);
+  const qAct = await addToPendingQueue('REORDER_CUSTOMER_LISTS', { orderedIds });
+  await Promise.race([
+    saveToPostgres('customer-lists/reorder', 'POST', { orderedIds }, qAct?.id),
+    new Promise((resolve) => setTimeout(resolve, 4000)),
+  ]);
 };
 
 export const deleteCustomerListFromDatabase = async (id: string | any, ..._rest: any[]) => {
@@ -4212,8 +4386,11 @@ export const deleteCustomerListFromDatabase = async (id: string | any, ..._rest:
   markRecordAsDeleted(docId, 'customer_lists');
   removeLocalCacheItem('customer_lists', docId);
   resequenceLocalContractsCache(true);
-  const qPromise = addToPendingQueue('DELETE_CUSTOMER_LIST', { id: docId });
-  saveToPostgres(`customer-lists/${docId}`, 'DELETE', undefined, qPromise);
+  const qAct = await addToPendingQueue('DELETE_CUSTOMER_LIST', { id: docId });
+  await Promise.race([
+    saveToPostgres(`customer-lists/${docId}`, 'DELETE', undefined, qAct?.id),
+    new Promise((resolve) => setTimeout(resolve, 4000)),
+  ]);
 };
 export const deleteCustomerListFromFirestore = deleteCustomerListFromDatabase;
 
@@ -4236,6 +4413,9 @@ export const addDepositOrWithdrawalToFund = async (arg1: any, arg2?: any, arg3?:
   } else {
     return;
   }
+  tx._unsynced = true;
+  tx._syncStatus = 'pending';
+  unmarkRecordAsDeleted(tx.id);
 
   // Update local funds cache balance
   try {
@@ -4250,8 +4430,11 @@ export const addDepositOrWithdrawalToFund = async (arg1: any, arg2?: any, arg3?:
   } catch (e) {}
 
   updateLocalCacheItem('fund_transactions', tx);
-  const qPromise = addToPendingQueue('CREATE_FUND_TRANSACTION', tx);
-  saveToPostgres('fund-transactions', 'POST', tx, qPromise);
+  const qAct = await addToPendingQueue('CREATE_FUND_TRANSACTION', tx);
+  await Promise.race([
+    saveToPostgres('fund-transactions', 'POST', tx, qAct?.id),
+    new Promise((resolve) => setTimeout(resolve, 4000)),
+  ]);
 };
 
 export const transferBetweenFunds = async (arg1: any, arg2?: any, arg3?: any, arg4?: any, arg5?: any) => {
@@ -4273,6 +4456,9 @@ export const transferBetweenFunds = async (arg1: any, arg2?: any, arg3?: any, ar
   } else {
     return;
   }
+  tx._unsynced = true;
+  tx._syncStatus = 'pending';
+  unmarkRecordAsDeleted(tx.id);
 
   // Update local funds cache balance for both funds
   try {
@@ -4291,8 +4477,11 @@ export const transferBetweenFunds = async (arg1: any, arg2?: any, arg3?: any, ar
   } catch (e) {}
 
   updateLocalCacheItem('fund_transactions', tx);
-  const qPromise = addToPendingQueue('CREATE_FUND_TRANSACTION', tx);
-  saveToPostgres('fund-transactions', 'POST', tx, qPromise);
+  const qAct = await addToPendingQueue('CREATE_FUND_TRANSACTION', tx);
+  await Promise.race([
+    saveToPostgres('fund-transactions', 'POST', tx, qAct?.id),
+    new Promise((resolve) => setTimeout(resolve, 4000)),
+  ]);
 };
 
 export const deleteFundTransactionFromDatabase = async (id: string | any, ..._rest: any[]) => {
@@ -4322,8 +4511,11 @@ export const deleteFundTransactionFromDatabase = async (id: string | any, ..._re
 
   markRecordAsDeleted(docId, 'fund_transactions');
   removeLocalCacheItem('fund_transactions', docId);
-  const qPromise = addToPendingQueue('DELETE_FUND_TRANSACTION', { id: docId });
-  saveToPostgres(`fund-transactions/${docId}`, 'DELETE', undefined, qPromise);
+  const qAct = await addToPendingQueue('DELETE_FUND_TRANSACTION', { id: docId });
+  await Promise.race([
+    saveToPostgres(`fund-transactions/${docId}`, 'DELETE', undefined, qAct?.id),
+    new Promise((resolve) => setTimeout(resolve, 4000)),
+  ]);
 };
 export const deleteFundTransactionFromFirestore = deleteFundTransactionFromDatabase;
 
@@ -4334,7 +4526,9 @@ export const updateFundTransactionInDatabase = async (id: string | any, updates?
 
   const current = getLocalCache<any>('fund_transactions');
   const existing = current.find((t) => t.id === docId);
-  const merged = existing ? { ...existing, ...payload } : payload;
+  const merged = existing
+    ? { ...existing, ...payload, _unsynced: true, _syncStatus: 'pending' }
+    : { ...payload, _unsynced: true, _syncStatus: 'pending' };
   const oldAmount = existing ? Number(existing.amount) || 0 : 0;
   const newAmount = payload.amount !== undefined ? Number(payload.amount) || 0 : oldAmount;
   const diff = newAmount - oldAmount;
@@ -4358,9 +4552,13 @@ export const updateFundTransactionInDatabase = async (id: string | any, updates?
     } catch (e) {}
   }
 
+  unmarkRecordAsDeleted(docId);
   updateLocalCacheItem('fund_transactions', merged);
-  const qPromise = addToPendingQueue('UPDATE_FUND_TRANSACTION', payload);
-  saveToPostgres(`fund-transactions/${docId}`, 'PUT', payload, qPromise);
+  const qAct = await addToPendingQueue('UPDATE_FUND_TRANSACTION', payload);
+  await Promise.race([
+    saveToPostgres(`fund-transactions/${docId}`, 'PUT', payload, qAct?.id),
+    new Promise((resolve) => setTimeout(resolve, 4000)),
+  ]);
 };
 export const updateFundTransactionInFirestore = updateFundTransactionInDatabase;
 
@@ -4368,10 +4566,14 @@ export const updateFundTransactionInFirestore = updateFundTransactionInDatabase;
 export const addEmployeeToDatabase = async (emp: any, ..._rest: any[]) => {
   if (!emp) return;
   const id = emp.id || `emp_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
-  const payload = { ...emp, id };
+  const payload = { ...emp, id, _unsynced: true, _syncStatus: 'pending' };
+  unmarkRecordAsDeleted(id);
   updateLocalCacheItem('employees', payload);
-  const qPromise = addToPendingQueue('CREATE_EMPLOYEE', payload);
-  saveToPostgres('employees', 'POST', payload, qPromise);
+  const qAct = await addToPendingQueue('CREATE_EMPLOYEE', payload);
+  await Promise.race([
+    saveToPostgres('employees', 'POST', payload, qAct?.id),
+    new Promise((resolve) => setTimeout(resolve, 4000)),
+  ]);
 };
 export const addEmployeeToFirestore = addEmployeeToDatabase;
 
@@ -4382,11 +4584,17 @@ export const updateEmployeeInDatabase = async (id: string | any, updates?: any, 
 
   const current = getLocalCache<any>('employees');
   const existing = current.find((e) => e.id === docId);
-  const merged = existing ? { ...existing, ...payload } : payload;
+  const merged = existing
+    ? { ...existing, ...payload, _unsynced: true, _syncStatus: 'pending' }
+    : { ...payload, _unsynced: true, _syncStatus: 'pending' };
 
+  unmarkRecordAsDeleted(docId);
   updateLocalCacheItem('employees', merged);
-  const qPromise = addToPendingQueue('UPDATE_EMPLOYEE', payload);
-  saveToPostgres(`employees/${docId}`, 'PUT', payload, qPromise);
+  const qAct = await addToPendingQueue('UPDATE_EMPLOYEE', payload);
+  await Promise.race([
+    saveToPostgres(`employees/${docId}`, 'PUT', payload, qAct?.id),
+    new Promise((resolve) => setTimeout(resolve, 4000)),
+  ]);
 };
 export const updateEmployeeInFirestore = updateEmployeeInDatabase;
 
@@ -4395,8 +4603,11 @@ export const deleteEmployeeFromDatabase = async (id: string | any, ..._rest: any
   if (!docId) return;
   markRecordAsDeleted(docId, 'employees');
   removeLocalCacheItem('employees', docId);
-  const qPromise = addToPendingQueue('DELETE_EMPLOYEE', { id: docId });
-  saveToPostgres(`employees/${docId}`, 'DELETE', undefined, qPromise);
+  const qAct = await addToPendingQueue('DELETE_EMPLOYEE', { id: docId });
+  await Promise.race([
+    saveToPostgres(`employees/${docId}`, 'DELETE', undefined, qAct?.id),
+    new Promise((resolve) => setTimeout(resolve, 4000)),
+  ]);
 };
 export const deleteEmployeeFromFirestore = deleteEmployeeFromDatabase;
 
@@ -4425,11 +4636,18 @@ export const processEmployeeDebtTransaction = async (arg1: any, arg2?: any, arg3
     return;
   }
 
+  tx._unsynced = true;
+  tx._syncStatus = 'pending';
+  unmarkRecordAsDeleted(tx.id);
+
   // Update local cache optimistically
   updateLocalCacheItem('employee_transactions', tx);
 
-  const qPromise = addToPendingQueue('CREATE_EMPLOYEE_TRANSACTION', tx);
-  saveToPostgres('employee-transactions', 'POST', tx, qPromise);
+  const qAct = await addToPendingQueue('CREATE_EMPLOYEE_TRANSACTION', tx);
+  await Promise.race([
+    saveToPostgres('employee-transactions', 'POST', tx, qAct?.id),
+    new Promise((resolve) => setTimeout(resolve, 4000)),
+  ]);
 };
 
 export const deleteEmployeeDebtTransaction = async (id: string | any, ..._rest: any[]) => {
@@ -4439,8 +4657,11 @@ export const deleteEmployeeDebtTransaction = async (id: string | any, ..._rest: 
   markRecordAsDeleted(docId, 'employee_transactions');
   removeLocalCacheItem('employee_transactions', docId);
 
-  const qPromise = addToPendingQueue('DELETE_EMPLOYEE_TRANSACTION', { id: docId });
-  saveToPostgres(`employee-transactions/${docId}`, 'DELETE', undefined, qPromise);
+  const qAct = await addToPendingQueue('DELETE_EMPLOYEE_TRANSACTION', { id: docId });
+  await Promise.race([
+    saveToPostgres(`employee-transactions/${docId}`, 'DELETE', undefined, qAct?.id),
+    new Promise((resolve) => setTimeout(resolve, 4000)),
+  ]);
 };
 
 export const updateEmployeeDebtTransaction = async (id: string | any, updates?: any, ..._rest: any[]) => {
@@ -4450,11 +4671,17 @@ export const updateEmployeeDebtTransaction = async (id: string | any, updates?: 
 
   const current = getLocalCache<any>('employee_transactions');
   const existing = current.find((t) => t.id === docId);
-  const merged = existing ? { ...existing, ...payload } : payload;
+  const merged = existing
+    ? { ...existing, ...payload, _unsynced: true, _syncStatus: 'pending' }
+    : { ...payload, _unsynced: true, _syncStatus: 'pending' };
 
+  unmarkRecordAsDeleted(docId);
   updateLocalCacheItem('employee_transactions', merged);
-  const qPromise = addToPendingQueue('UPDATE_EMPLOYEE_TRANSACTION', payload);
-  saveToPostgres(`employee-transactions/${docId}`, 'PUT', payload, qPromise);
+  const qAct = await addToPendingQueue('UPDATE_EMPLOYEE_TRANSACTION', payload);
+  await Promise.race([
+    saveToPostgres(`employee-transactions/${docId}`, 'PUT', payload, qAct?.id),
+    new Promise((resolve) => setTimeout(resolve, 4000)),
+  ]);
 };
 
 // --- Sync & Management utilities ---
@@ -4511,10 +4738,14 @@ export const cleanupLegacyCollectionsFromFirestore = cleanupLegacyCollectionsFro
 export const recordPaymentConflictInDatabase = async (conflict: any, ..._rest: any[]) => {
   if (!conflict) return;
   const id = conflict.id || `conflict_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
-  const payload = { ...conflict, id };
+  const payload = { ...conflict, id, _unsynced: true, _syncStatus: 'pending' };
+  unmarkRecordAsDeleted(id);
   updateLocalCacheItem('payment_conflicts', payload);
-  const qPromise = addToPendingQueue('CREATE_PAYMENT_CONFLICT', payload);
-  saveToPostgres('payment-conflicts', 'POST', payload, qPromise);
+  const qAct = await addToPendingQueue('CREATE_PAYMENT_CONFLICT', payload);
+  await Promise.race([
+    saveToPostgres('payment-conflicts', 'POST', payload, qAct?.id),
+    new Promise((resolve) => setTimeout(resolve, 4000)),
+  ]);
 };
 export const recordPaymentConflictInFirestore = recordPaymentConflictInDatabase;
 
@@ -4525,11 +4756,17 @@ export const resolvePaymentConflictInDatabase = async (id: string | any, updates
 
   const current = getLocalCache<any>('payment_conflicts');
   const existing = current.find((c) => c.id === docId);
-  const merged = existing ? { ...existing, ...payload } : payload;
+  const merged = existing
+    ? { ...existing, ...payload, _unsynced: true, _syncStatus: 'pending' }
+    : { ...payload, _unsynced: true, _syncStatus: 'pending' };
 
+  unmarkRecordAsDeleted(docId);
   updateLocalCacheItem('payment_conflicts', merged);
-  const qPromise = addToPendingQueue('RESOLVE_PAYMENT_CONFLICT', payload);
-  saveToPostgres(`payment-conflicts/${docId}`, 'PUT', payload, qPromise);
+  const qAct = await addToPendingQueue('RESOLVE_PAYMENT_CONFLICT', payload);
+  await Promise.race([
+    saveToPostgres(`payment-conflicts/${docId}`, 'PUT', payload, qAct?.id),
+    new Promise((resolve) => setTimeout(resolve, 4000)),
+  ]);
 };
 export const resolvePaymentConflictInFirestore = resolvePaymentConflictInDatabase;
 
@@ -4540,11 +4777,16 @@ export const rejectPaymentConflictInDatabase = async (id: string | any, updates?
 
   const current = getLocalCache<any>('payment_conflicts');
   const existing = current.find((c) => c.id === docId);
-  const merged = existing ? { ...existing, ...payload } : payload;
+  const merged = existing
+    ? { ...existing, ...payload, _unsynced: true, _syncStatus: 'pending' }
+    : { ...payload, _unsynced: true, _syncStatus: 'pending' };
 
   updateLocalCacheItem('payment_conflicts', merged);
-  const qPromise = addToPendingQueue('REJECT_PAYMENT_CONFLICT', payload);
-  saveToPostgres(`payment-conflicts/${docId}`, 'PUT', payload, qPromise);
+  const qAct = await addToPendingQueue('REJECT_PAYMENT_CONFLICT', payload);
+  await Promise.race([
+    saveToPostgres(`payment-conflicts/${docId}`, 'PUT', payload, qAct?.id),
+    new Promise((resolve) => setTimeout(resolve, 4000)),
+  ]);
 };
 export const rejectPaymentConflictInFirestore = rejectPaymentConflictInDatabase;
 
@@ -4569,6 +4811,7 @@ export async function forceRefreshAllDataFromPostgres(): Promise<boolean> {
     try {
       await auditAndRequeueUnsyncedPayments();
       await auditAndRequeueUnsyncedContracts();
+      await auditAndRequeueOtherUnsyncedRecords();
       await flushPendingQueue();
     } catch (flushErr) {
       console.warn('Pre-refresh flush note:', flushErr);
@@ -4593,7 +4836,19 @@ export async function forceRefreshAllDataFromPostgres(): Promise<boolean> {
             );
             const serverDeletedSet = new Set((Array.isArray(data.deletedRecordIds) ? data.deletedRecordIds : []).map(String));
             const activeServerIds: string[] = [];
-            for (const arr of [data.contracts, data.customers, data.payments]) {
+            for (const arr of [
+              data.contracts,
+              data.customers,
+              data.payments,
+              data.inventory,
+              data.reps,
+              data.funds,
+              data.customerLists,
+              data.employees,
+              data.fundTransactions,
+              data.employeeTransactions,
+              data.appointments,
+            ]) {
               if (Array.isArray(arr)) {
                 for (const row of arr) {
                   if (row?.id && !pendingDeletes.has(String(row.id)) && !serverDeletedSet.has(String(row.id))) {
@@ -4815,34 +5070,25 @@ export const fetchAppointmentsFromPostgres = async (): Promise<AppointmentRecord
 };
 
 export const saveAppointmentToPostgres = async (appt: any): Promise<AppointmentRecord> => {
-  const fullAppt: AppointmentRecord = {
+  const fullAppt: AppointmentRecord & { _unsynced?: boolean; _syncStatus?: string } = {
     ...appt,
     id: appt.id || `appt_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
     createdAt: appt.createdAt || new Date().toISOString(),
+    _unsynced: true,
+    _syncStatus: 'pending',
   };
 
+  unmarkRecordAsDeleted(fullAppt.id);
   updateLocalCacheItem('appointments', fullAppt);
   mirrorLocalSnapshotToIndexedDb(false);
   notifySubscribersRefresh();
 
-  try {
-    const res = await fetchWithFallback('/api/appointments', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(fullAppt),
-    }, 8000);
-    if (res && res.ok) {
-      const data = await res.json().catch(() => null);
-      if (data?.appointment) {
-        updateLocalCacheItem('appointments', data.appointment);
-      }
-    }
-  } catch (err) {
-    const qPromise = addToPendingQueue('APPOINTMENT_CREATE', fullAppt);
-    saveToPostgres('appointments', 'POST', fullAppt, qPromise);
+  const qAct = await addToPendingQueue('APPOINTMENT_CREATE', fullAppt);
+  const resData = await saveToPostgres('appointments', 'POST', fullAppt, qAct?.id);
+  if (resData?.appointment) {
+    updateLocalCacheItem('appointments', { ...resData.appointment, _unsynced: false, _syncStatus: 'synced' });
   }
 
-  reconcileAllLocalWithDatabase({ force: true }).catch(() => {});
   return fullAppt;
 };
 
@@ -4852,38 +5098,23 @@ export const deleteAppointmentFromPostgres = async (id: string): Promise<void> =
   mirrorLocalSnapshotToIndexedDb(false);
   notifySubscribersRefresh();
 
-  try {
-    await fetchWithFallback(`/api/appointments/${id}`, {
-      method: 'DELETE',
-    }, 8000);
-  } catch (err) {
-    const qPromise = addToPendingQueue('APPOINTMENT_DELETE', { id });
-    saveToPostgres(`appointments/${id}`, 'DELETE', { id }, qPromise);
-  }
-
-  reconcileAllLocalWithDatabase({ force: true }).catch(() => {});
+  const qAct = await addToPendingQueue('APPOINTMENT_DELETE', { id });
+  await saveToPostgres(`appointments/${id}`, 'DELETE', undefined, qAct?.id);
 };
 
 export const updateAppointmentInPostgres = async (id: string, updates: any): Promise<void> => {
   const current = getLocalCache<any>('appointments');
   const target = current.find((a) => a.id === id);
-  const updated = target ? { ...target, ...updates } : { id, ...updates };
+  const updated = target
+    ? { ...target, ...updates, _unsynced: true, _syncStatus: 'pending' }
+    : { id, ...updates, _unsynced: true, _syncStatus: 'pending' };
+  unmarkRecordAsDeleted(id);
   updateLocalCacheItem('appointments', updated);
   mirrorLocalSnapshotToIndexedDb(false);
   notifySubscribersRefresh();
 
-  try {
-    await fetchWithFallback(`/api/appointments/${id}`, {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(updates),
-    }, 8000);
-  } catch (err) {
-    const qPromise = addToPendingQueue('APPOINTMENT_UPDATE', { id, ...updates });
-    saveToPostgres(`appointments/${id}`, 'PUT', updates, qPromise);
-  }
-
-  reconcileAllLocalWithDatabase({ force: true }).catch(() => {});
+  const qAct = await addToPendingQueue('APPOINTMENT_UPDATE', { id, ...updates });
+  await saveToPostgres(`appointments/${id}`, 'PUT', updates, qAct?.id);
 };
 
 export const updateCustomerLocation = async (
@@ -4982,18 +5213,20 @@ export const updateCustomerLocation = async (
     resOk = Boolean(contractRes && contractRes.ok);
     if (!resOk) {
       try {
-        addToPendingQueue('UPDATE_CONTRACT', { id: contractId, ...updates });
+        await addToPendingQueue('UPDATE_CONTRACT', { id: contractId, ...updates });
       } catch (e) {}
     }
   } catch (err) {
     console.warn('[updateCustomerLocation] Offline or network error, queued in pendingQueue:', err);
     try {
-      addToPendingQueue('UPDATE_CONTRACT', { id: contractId, ...updates });
+      await addToPendingQueue('UPDATE_CONTRACT', { id: contractId, ...updates });
     } catch (e) {}
     resOk = false;
   }
 
-  reconcileAllLocalWithDatabase({ force: true }).catch(() => {});
+  if (resOk) {
+    reconcileAllLocalWithDatabase({ force: true }).catch(() => {});
+  }
   return resOk;
 };
 
