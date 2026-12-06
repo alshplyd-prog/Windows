@@ -1,9 +1,42 @@
+import fs from 'fs';
+import path from 'path';
 import dotenv from 'dotenv';
-dotenv.config({ override: true });
 import os from 'os';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { Pool } from 'pg';
 import * as schema from './schema.ts';
+
+function loadFallbackEnvFiles() {
+  const candidates: string[] = [];
+  if (process.env.ALKARRAR_DATA_DIR) {
+    candidates.push(path.join(process.env.ALKARRAR_DATA_DIR, '.env'));
+  }
+  candidates.push(path.join(process.cwd(), '.env'));
+  const resPath = (process as any).resourcesPath;
+  if (typeof resPath === 'string' && resPath) {
+    candidates.push(path.join(resPath, '.env'));
+  }
+  if (typeof __dirname !== 'undefined') {
+    candidates.push(path.join(__dirname, '.env'));
+    candidates.push(path.join(__dirname, '..', '.env'));
+    candidates.push(path.join(__dirname, '..', '..', '.env'));
+  }
+
+  for (const envPath of candidates) {
+    try {
+      if (envPath && fs.existsSync(envPath)) {
+        dotenv.config({ path: envPath, override: true });
+        if (process.env.DB_NAME || process.env.DATABASE_URL) {
+          break;
+        }
+      }
+    } catch {
+      // ignore
+    }
+  }
+}
+
+loadFallbackEnvFiles();
 
 declare global {
   var _postgresPool: Pool | undefined;
@@ -72,7 +105,11 @@ export const createPool = (forceLocalhost = false): Pool | null => {
   const shouldUseLocalhost = Boolean(forceLocalhost || global._preferLocalhostPg);
 
   let dbUrl = '';
-  if (process.env.DATABASE_URL && !isPlaceholderDbUrl(process.env.DATABASE_URL)) {
+  if (process.env.DB_USER && process.env.DB_PASSWORD && process.env.DB_NAME) {
+    const rawHost = process.env.DB_HOST || '127.0.0.1';
+    const targetHost = shouldUseLocalhost || isHostAddressLocal(rawHost) ? '127.0.0.1' : rawHost;
+    dbUrl = `postgresql://${encodeURIComponent(process.env.DB_USER)}:${encodeURIComponent(process.env.DB_PASSWORD)}@${targetHost}:${process.env.DB_PORT || 5432}/${process.env.DB_NAME}`;
+  } else if (process.env.DATABASE_URL && !isPlaceholderDbUrl(process.env.DATABASE_URL)) {
     dbUrl = process.env.DATABASE_URL;
     try {
       const parsed = new URL(dbUrl);
@@ -80,10 +117,6 @@ export const createPool = (forceLocalhost = false): Pool | null => {
         dbUrl = rewriteDbUrlToLocalhost(dbUrl);
       }
     } catch (e) {}
-  } else if (process.env.DB_USER && process.env.DB_PASSWORD && process.env.DB_NAME) {
-    const rawHost = process.env.DB_HOST || '127.0.0.1';
-    const targetHost = shouldUseLocalhost || isHostAddressLocal(rawHost) ? '127.0.0.1' : rawHost;
-    dbUrl = `postgresql://${encodeURIComponent(process.env.DB_USER)}:${encodeURIComponent(process.env.DB_PASSWORD)}@${targetHost}:${process.env.DB_PORT || 5432}/${process.env.DB_NAME}`;
   } else if (process.env.SQL_HOST && process.env.SQL_USER && process.env.SQL_DB_NAME) {
     const targetHost = shouldUseLocalhost || isHostAddressLocal(process.env.SQL_HOST) ? '127.0.0.1' : process.env.SQL_HOST;
     dbUrl = `postgresql://${encodeURIComponent(process.env.SQL_USER)}:${encodeURIComponent(process.env.SQL_PASSWORD || '')}@${targetHost}:${process.env.SQL_PORT || 5432}/${process.env.SQL_DB_NAME}`;
@@ -114,7 +147,7 @@ export const createPool = (forceLocalhost = false): Pool | null => {
     ssl: useSsl ? { rejectUnauthorized: false } : false,
     max: 10,
     idleTimeoutMillis: 10000,
-    connectionTimeoutMillis: 3000,
+    connectionTimeoutMillis: 4500,
     statement_timeout: 15000,
     keepAlive: true,
     keepAliveInitialDelayMillis: 5000,

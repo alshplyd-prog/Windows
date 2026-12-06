@@ -96,6 +96,19 @@ interface ServerTotalsData {
   lists?: {
     count: number;
   };
+  connection?: {
+    database?: string;
+    pgConnected?: boolean;
+    dbHost?: string;
+    dbPort?: number;
+    dbName?: string;
+    serverPort?: number;
+    lastPgError?: string | null;
+  };
+  diagnostics?: {
+    hasErrors?: boolean;
+    queryErrors?: Record<string, string>;
+  };
   locations?: {
     total: number;
     customerLocations?: number;
@@ -205,10 +218,10 @@ export const ServerQueriesModal: React.FC<ServerQueriesModalProps> = ({
         }
       }
 
-      throw lastErr || new Error('تعذر الاتصال بالسيرفر المباشر Hostinger');
+      throw lastErr || new Error('تعذر الاتصال بالسيرفر المباشر');
     } catch (err: any) {
       console.error('fetchServerTotals error:', err);
-      setError(err?.message || 'تعذر الاتصال بالسيرفر المباشر Hostinger. يرجى المحاولة مرة أخرى.');
+      setError(err?.message || 'تعذر الاتصال بالسيرفر المباشر. يرجى المحاولة مرة أخرى.');
     } finally {
       setLoading(false);
     }
@@ -277,24 +290,28 @@ export const ServerQueriesModal: React.FC<ServerQueriesModalProps> = ({
 
   const handleCopyTable = () => {
     if (!data) return;
+    const dbLabel = data.connection?.pgConnected
+      ? `PostgreSQL (${data.connection.dbName || 'app_test_db'} - منفذ ${data.connection.serverPort || 3001})`
+      : `FileDB المحلي (منفذ ${data.connection?.serverPort || 3001})`;
     const text = `
-=== استعلامات سيرفر Hostinger المباشرة ومقارنة التطبيق ===
+=== استعلامات قاعدة البيانات المباشرة ومقارنة التطبيق ===
+المصدر: ${dbLabel}
 تاريخ الاستعلام: ${new Date(data.timestamp).toLocaleString('en-US')}
 
 1. الصناديق المالية (الصندوق):
-- السيرفر (Hostinger): ${data.funds.totalBalance.toLocaleString('en-US')} د.ع (${data.funds.count} صندوق)
+- السيرفر: ${data.funds.totalBalance.toLocaleString('en-US')} د.ع (${data.funds.count} صندوق)
 - التطبيق (محلياً): ${localFundsBalance.toLocaleString('en-US')} د.ع (${localFundsCount} صندوق)
 
 2. الزبائن:
-- السيرفر (Hostinger): ${data.customers.total} زبون (الواصل: ${data.customers.totalPaid.toLocaleString('en-US')} | الباقي: ${data.customers.totalRemaining.toLocaleString('en-US')})
+- السيرفر: ${data.customers.total} زبون (الواصل: ${data.customers.totalPaid.toLocaleString('en-US')} | الباقي: ${data.customers.totalRemaining.toLocaleString('en-US')})
 - التطبيق (محلياً): ${uniqueLocalCustomersCount} زبون (الواصل: ${localPaidAmount.toLocaleString('en-US')} | الباقي: ${localRemainingAmount.toLocaleString('en-US')})
 
 3. التسديدات والمقبوضات:
-- السيرفر (Hostinger): ${data.payments.totalAmount.toLocaleString('en-US')} د.ع (${data.payments.totalCount} عملية)
+- السيرفر: ${data.payments.totalAmount.toLocaleString('en-US')} د.ع (${data.payments.totalCount} عملية)
 - التطبيق (محلياً): ${localPaymentsAmount.toLocaleString('en-US')} د.ع (${localPaymentsCount} عملية)
 
 4. القوائم والمبيعات:
-- السيرفر (Hostinger): ${data.contracts.totalSalesAmount.toLocaleString('en-US')} د.ع (${data.contracts.total} قائمة)
+- السيرفر: ${data.contracts.totalSalesAmount.toLocaleString('en-US')} د.ع (${data.contracts.total} قائمة)
 - التطبيق (محلياً): ${localSalesAmount.toLocaleString('en-US')} د.ع (${localContractsCount} قائمة)
 
 5. المندوبين:
@@ -307,7 +324,7 @@ export const ServerQueriesModal: React.FC<ServerQueriesModalProps> = ({
 - السيرفر: ${data.inventory.totalQuantity} قطعة | التطبيق: ${localInventoryQuantity} قطعة
 
 8. المواقع الجغرافية (GPS):
-- السيرفر (Hostinger): ${data.locations?.total ?? 0} موقع مثبت
+- السيرفر: ${data.locations?.total ?? 0} موقع مثبت
 - التطبيق (محلياً): ${localLocationsCount} موقع مثبت
 `;
     navigator.clipboard.writeText(text);
@@ -346,11 +363,17 @@ export const ServerQueriesModal: React.FC<ServerQueriesModalProps> = ({
             <div className="min-w-0">
               <div className="flex items-center gap-1.5 flex-wrap">
                 <h2 className="text-xs sm:text-sm font-black tracking-wide text-white truncate">
-                  {isAr ? 'استعلامات سيرفر Hostinger ومطابقة التطبيق' : 'Hostinger Server & App Comparison'}
+                  {isAr ? 'استعلامات السيرفر المباشرة ومطابقة التطبيق' : 'Live Database & App Comparison'}
                 </h2>
-                <span className="text-[9px] font-black bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 px-1.5 py-0.5 rounded-full inline-flex items-center gap-1 shrink-0">
-                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-ping" />
-                  Hostinger Direct
+                <span className={`text-[9px] font-black px-1.5 py-0.5 rounded-full inline-flex items-center gap-1 shrink-0 border ${
+                  data?.connection?.pgConnected
+                    ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
+                    : 'bg-amber-500/20 text-amber-300 border-amber-500/40'
+                }`}>
+                  <span className={`w-1.5 h-1.5 rounded-full ${data?.connection?.pgConnected ? 'bg-emerald-400 animate-ping' : 'bg-amber-400'}`} />
+                  {data?.connection?.pgConnected
+                    ? `PostgreSQL (${data.connection.dbName || 'app_test_db'}) :${data.connection.serverPort || 3001}`
+                    : (data ? `FileDB :${data.connection?.serverPort || 3001}` : 'PostgreSQL Direct')}
                 </span>
               </div>
             </div>
@@ -358,6 +381,16 @@ export const ServerQueriesModal: React.FC<ServerQueriesModalProps> = ({
 
           {/* Action buttons in header - organized and neat */}
           <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => fetchServerTotals(1)}
+              disabled={loading}
+              className="p-1.5 sm:p-2 rounded-xl bg-white/10 hover:bg-white/20 text-slate-200 hover:text-white transition-all cursor-pointer disabled:opacity-50"
+              title="تحديث الاستعلامات"
+              aria-label="تحديث الاستعلامات"
+            >
+              <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
+            </button>
             <button
               type="button"
               onClick={onClose}
@@ -372,13 +405,37 @@ export const ServerQueriesModal: React.FC<ServerQueriesModalProps> = ({
         {/* Content Body */}
         <div className="p-3 sm:p-5 overflow-y-auto space-y-4 flex-1">
           {/* Information Notice Banner */}
-          <div className="p-2.5 sm:p-3 rounded-xl bg-indigo-50/80 dark:bg-indigo-950/40 border border-indigo-200 dark:border-indigo-800 flex items-center gap-2.5 text-[11px] sm:text-xs font-bold text-indigo-950 dark:text-indigo-200">
-            <ArrowLeftRight className="w-4 h-4 text-indigo-600 shrink-0" />
-            <div>
-              <span className="font-black text-indigo-900 dark:text-indigo-100">تأكيد مطابقة البيانات:</span>{' '}
-              بيانات عمود <span className="text-emerald-700 dark:text-emerald-400 font-black underline">السيرفر</span> مسحوبة مباشرة عبر استعلامات SQL حية من سيرفر Hostinger، بينما يعرض عمود <span className="text-indigo-700 dark:text-indigo-400 font-black underline">التطبيق</span> السجلات المحملة حالياً في ذاكرة التطبيق للتطابق الفوري.
+          {data && data.connection && !data.connection.pgConnected ? (
+            <div className="p-2.5 sm:p-3 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-800 flex items-center gap-2.5 text-[11px] sm:text-xs font-bold text-amber-950 dark:text-amber-200">
+              <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
+              <div>
+                <span className="font-black">تنبيه الاتصال بقاعدة البيانات:</span>{' '}
+                الاستعلامات تقرأ حالياً من التخزين المحلي (FileDB على المنفذ {data.connection.serverPort}) لأن PostgreSQL ({data.connection.dbName} على {data.connection.dbHost}:{data.connection.dbPort}) غير متصل من هذا الخادم{data.connection.lastPgError ? ` (${data.connection.lastPgError})` : ''}. عند تشغيل البرنامج محلياً أو على جهازك مع خدمة PostgreSQL سيقرأ من القاعدة الجديدة مباشرة.
+              </div>
             </div>
-          </div>
+          ) : (
+            <div className="p-2.5 sm:p-3 rounded-xl bg-indigo-50/80 dark:bg-indigo-950/40 border border-indigo-200 dark:border-indigo-800 flex items-center gap-2.5 text-[11px] sm:text-xs font-bold text-indigo-950 dark:text-indigo-200">
+              <ArrowLeftRight className="w-4 h-4 text-indigo-600 shrink-0" />
+              <div>
+                <span className="font-black text-indigo-900 dark:text-indigo-100">تأكيد مطابقة البيانات:</span>{' '}
+                بيانات عمود <span className="text-emerald-700 dark:text-emerald-400 font-black underline">السيرفر</span> مسحوبة مباشرة عبر استعلامات SQL حية من قاعدة البيانات ({data?.connection?.dbName || 'app_test_db'} • منفذ السيرفر {data?.connection?.serverPort || 3001})، بينما يعرض عمود <span className="text-indigo-700 dark:text-indigo-400 font-black underline">التطبيق</span> السجلات المحملة حالياً في ذاكرة التطبيق للتطابق الفوري.
+              </div>
+            </div>
+          )}
+
+          {data?.diagnostics?.hasErrors && data.diagnostics.queryErrors && Object.keys(data.diagnostics.queryErrors).length > 0 && (
+            <div className="p-3 rounded-2xl bg-rose-50 dark:bg-rose-950/50 border border-rose-300 dark:border-rose-900 text-rose-900 dark:text-rose-200 text-[11px] font-bold space-y-1">
+              <div className="flex items-center gap-2 font-black text-rose-700 dark:text-rose-300">
+                <AlertCircle className="w-4 h-4 shrink-0" />
+                <span>تنبيهات استعلامات قاعدة البيانات (SQL Diagnostics):</span>
+              </div>
+              <ul className="list-disc list-inside space-y-0.5 dir-ltr text-left font-mono text-[10px]">
+                {Object.entries(data.diagnostics.queryErrors).map(([k, v]) => (
+                  <li key={k}>{k}: {v}</li>
+                ))}
+              </ul>
+            </div>
+          )}
 
           {error && (
             <div className="p-4 rounded-2xl bg-rose-50 dark:bg-rose-950/50 border-2 border-rose-200 dark:border-rose-900 text-rose-800 dark:text-rose-200 text-xs font-bold flex items-center gap-3">
@@ -393,7 +450,7 @@ export const ServerQueriesModal: React.FC<ServerQueriesModalProps> = ({
                 <RefreshCw className="w-6 h-6" />
               </div>
               <p className="text-xs font-black text-slate-600 dark:text-slate-300">
-                {isAr ? 'جاري الاتصال بسيرفر Hostinger وجلب البيانات حياً...' : 'Fetching live Hostinger server records...'}
+                {isAr ? 'جاري الاتصال بقاعدة البيانات وجلب الاستعلامات حياً...' : 'Fetching live server records...'}
               </p>
             </div>
           )}
@@ -515,7 +572,7 @@ export const ServerQueriesModal: React.FC<ServerQueriesModalProps> = ({
                   <div className="flex items-center gap-2">
                     <Server className="w-4 h-4 text-emerald-600" />
                     <h3 className="text-xs sm:text-sm font-black text-slate-900 dark:text-slate-100">
-                      جدول التدقيق والمقارنة (سيرفر Hostinger ↔ بيانات التطبيق)
+                      جدول التدقيق والمقارنة (قاعدة البيانات ↔ بيانات التطبيق)
                     </h3>
                   </div>
                   <span className="text-[10px] font-extrabold text-slate-500 dark:text-slate-400 dir-ltr">
@@ -530,8 +587,10 @@ export const ServerQueriesModal: React.FC<ServerQueriesModalProps> = ({
                         <th className="p-3">القسم / البيان</th>
                         <th className="p-3 bg-emerald-50/80 dark:bg-emerald-950/40 text-emerald-900 dark:text-emerald-300 border-x border-emerald-200 dark:border-emerald-800/60">
                           <span className="flex items-center gap-1.5">
-                            <span className="w-2 h-2 rounded-full bg-emerald-500" />
-                            بيانات سيرفر Hostinger المباشرة (PostgreSQL)
+                            <span className={`w-2 h-2 rounded-full ${data.connection?.pgConnected ? 'bg-emerald-500' : 'bg-amber-500'}`} />
+                            {data.connection?.pgConnected
+                              ? `بيانات قاعدة البيانات (${data.connection.dbName || 'app_test_db'})`
+                              : 'بيانات السيرفر المحلي (FileDB)'}
                           </span>
                         </th>
                         <th className="p-3 bg-indigo-50/80 dark:bg-indigo-950/40 text-indigo-900 dark:text-indigo-300 border-l border-indigo-200 dark:border-indigo-800/60">

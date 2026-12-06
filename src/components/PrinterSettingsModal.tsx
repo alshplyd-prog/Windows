@@ -118,6 +118,7 @@ export const PrinterSettingsModal: React.FC<PrinterSettingsModalProps> = ({
   const [serverHealth, setServerHealth] = useState<{
     tested: boolean;
     ok: boolean;
+    pgConfigured?: boolean;
     latencyMs?: number;
     message?: string;
   } | null>(null);
@@ -125,26 +126,38 @@ export const PrinterSettingsModal: React.FC<PrinterSettingsModalProps> = ({
   const [statusMessage, setStatusMessage] = useState<{ text: string; type: 'success' | 'error' | 'info' } | null>(null);
 
   const handleTestAndSaveHostingerUrl = async () => {
-    const cleanUrl = HOSTINGER_DEFAULT_SERVER;
+    const cleanUrl = getHostingerServerUrl();
     setIsTestingServer(true);
     try {
-      setHostingerServerUrl(cleanUrl);
-      const health = await checkServerHealth(cleanUrl);
+      if (cleanUrl) {
+        setHostingerServerUrl(cleanUrl);
+      }
+      const health = await checkServerHealth(cleanUrl || undefined);
       if (health.ok) {
+        const pgOk = Boolean(health.pgConfigured);
+        const portLabel = health.serverPort ? ` :${health.serverPort}` : '';
+        const dbLabel = health.dbName || 'app_test_db';
+        const msg = pgOk
+          ? (isAr
+              ? `متصل بقاعدة البيانات PostgreSQL (${dbLabel})${portLabel} بنجاح (${health.latencyMs}ms)`
+              : `Connected to PostgreSQL (${dbLabel})${portLabel} (${health.latencyMs}ms)`)
+          : (isAr
+              ? `الخادم يعمل محلياً (FileDB${portLabel}) لكن PostgreSQL (${dbLabel}) غير متصل${health.lastPgError ? `: ${health.lastPgError}` : ''}`
+              : `Server running in local FileDB${portLabel} mode; PostgreSQL (${dbLabel}) unreachable${health.lastPgError ? `: ${health.lastPgError}` : ''}`);
         setServerHealth({
           tested: true,
           ok: true,
+          pgConfigured: pgOk,
           latencyMs: health.latencyMs,
-          message: isAr
-            ? `تم الاتصال بالسيرفر تلقائياً بنجاح (${health.latencyMs}ms) 🟢`
-            : `Server Auto-Connected (${health.latencyMs}ms)`,
+          message: msg,
         });
-        setStatusMessage({ text: isAr ? 'تم الاتصال بالسيرفر تلقائياً بنجاح! 🌐' : 'Server connected automatically', type: 'success' });
+        setStatusMessage({ text: msg, type: pgOk ? 'success' : 'info' });
         await forceRefreshAllDataFromPostgres();
       } else {
         setServerHealth({
           tested: true,
           ok: false,
+          pgConfigured: false,
           message: isAr ? `تنبيه الاتصال: ${health.error}` : `Connection notice: ${health.error}`,
         });
         setStatusMessage({ text: isAr ? `نتيجة الفحص التلقائي: ${health.error}` : `Auto server check: ${health.error}`, type: 'info' });
@@ -188,14 +201,23 @@ export const PrinterSettingsModal: React.FC<PrinterSettingsModalProps> = ({
   React.useEffect(() => {
     if (!isOpen) return;
     const urlToCheck = getHostingerServerUrl();
-    setHostingerServerUrl(HOSTINGER_DEFAULT_SERVER);
-    checkServerHealth(urlToCheck).then((health) => {
+    checkServerHealth(urlToCheck || undefined).then((health) => {
+      const pgOk = Boolean(health.pgConfigured);
+      const portLabel = health.serverPort ? ` :${health.serverPort}` : '';
+      const dbLabel = health.dbName || 'app_test_db';
       setServerHealth({
         tested: true,
         ok: health.ok,
+        pgConfigured: pgOk,
         latencyMs: health.latencyMs,
         message: health.ok
-          ? (isAr ? `متصل بالسيرفر بنجاح (${health.latencyMs}ms) 🟢` : `Connected (${health.latencyMs}ms)`)
+          ? pgOk
+            ? (isAr
+                ? `متصل بقاعدة البيانات PostgreSQL (${dbLabel})${portLabel} (${health.latencyMs}ms)`
+                : `Connected to PostgreSQL (${dbLabel})${portLabel} (${health.latencyMs}ms)`)
+            : (isAr
+                ? `وضع FileDB المحلي${portLabel} — قاعدة ${dbLabel} غير متصلة${health.lastPgError ? ` (${health.lastPgError})` : ''}`
+                : `Local FileDB${portLabel} — PostgreSQL (${dbLabel}) unreachable`)
           : (isAr ? `غير متصل بالسيرفر: ${health.error}` : `Disconnected: ${health.error}`),
       });
     }).catch(() => {});
@@ -1143,9 +1165,11 @@ export const PrinterSettingsModal: React.FC<PrinterSettingsModalProps> = ({
             {serverHealth?.message && (
               <p
                 className={`text-[11px] font-bold px-2.5 py-1.5 rounded-xl ${
-                  serverHealth.ok
+                  serverHealth.ok && serverHealth.pgConfigured
                     ? 'text-emerald-700 bg-emerald-50 dark:bg-emerald-950/60 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800'
-                    : 'text-rose-700 bg-rose-50 dark:bg-rose-950/60 dark:text-rose-300 border border-rose-200 dark:border-rose-800'
+                    : serverHealth.ok
+                      ? 'text-amber-800 bg-amber-50 dark:bg-amber-950/60 dark:text-amber-300 border border-amber-200 dark:border-amber-800'
+                      : 'text-rose-700 bg-rose-50 dark:bg-rose-950/60 dark:text-rose-300 border border-rose-200 dark:border-rose-800'
                 }`}
               >
                 {serverHealth.message}
@@ -1161,11 +1185,15 @@ export const PrinterSettingsModal: React.FC<PrinterSettingsModalProps> = ({
                 <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${
                   serverHealth?.tested && !serverHealth.ok
                     ? 'text-rose-600 dark:text-rose-400 bg-rose-50 dark:bg-rose-950/60 border-rose-200 dark:border-rose-800'
-                    : 'text-emerald-600 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/60 border-emerald-200 dark:border-emerald-800'
+                    : serverHealth?.tested && !serverHealth.pgConfigured
+                      ? 'text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/60 border-amber-200 dark:border-amber-800'
+                      : 'text-emerald-600 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/60 border-emerald-200 dark:border-emerald-800'
                 }`}>
                   {serverHealth?.tested
                     ? serverHealth.ok
-                      ? (isAr ? 'متصل تلقائياً ✓' : 'Auto Connected ✓')
+                      ? serverHealth.pgConfigured
+                        ? (isAr ? 'PostgreSQL متصل ✓' : 'PostgreSQL Connected ✓')
+                        : (isAr ? 'FileDB محلي (PG غير متصل)' : 'Local FileDB Only')
                       : (isAr ? 'السيرفر غير متاح حالياً (وضع محلي)' : 'Server Unreachable (Local Mode)')
                     : (isAr ? 'يتم التحقق من السيرفر...' : 'Checking server...')}
                 </span>

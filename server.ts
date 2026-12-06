@@ -3,7 +3,7 @@ dotenv.config({ override: true });
 import express from "express";
 import path from "path";
 import { fileDb } from "./src/db/fileDb.ts";
-import { executePg, executePgStrict, hasPgEnvConfigured, isConnectionLevelError, isPgConfigured, probePgConnection } from "./src/db/dbExecutor.ts";
+import { executePg, executePgStrict, getLastPgError, hasPgEnvConfigured, isConnectionLevelError, isPgConfigured, probePgConnection } from "./src/db/dbExecutor.ts";
 import { initializeDatabaseSchema } from "./src/db/init.ts";
 import { cleanupDuplicateEntities } from "./src/db/cleanupDuplicates.ts";
 import { normalizeEntityName } from "./src/lib/nameHelpers.ts";
@@ -31,17 +31,21 @@ import webpush from "web-push";
 const SERVER_INSTANCE_ID = `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
 
 function resolveUpstreamServerUrl(): string {
+  if (process.env.DISABLE_UPSTREAM_SYNC === "true") {
+    return "";
+  }
   const raw = (process.env.UPSTREAM_SERVER_URL ?? "").trim().replace(/\/+$/, "");
   const lower = raw.toLowerCase();
   if (
     !raw ||
+    lower.includes("72.62.158.128") ||
     lower.includes("alkarar.baghdad.dev") ||
     lower.includes("5x4c6bq6p4ul7njqnkzon5") ||
     lower.includes("asc5xuvnur4hlmpl5rfxpz") ||
     lower.includes("ais-dev-") ||
     lower.includes("ais-pre-")
   ) {
-    return "http://72.62.158.128:3000";
+    return "";
   }
   return raw;
 }
@@ -54,7 +58,7 @@ function isRunningOnUpstreamHost(): boolean {
     const parsed = new URL(UPSTREAM_SERVER_URL);
     const upHost = parsed.hostname.toLowerCase();
     const upPort = parsed.port || (parsed.protocol === "https:" ? "443" : "80");
-    const localPorts = new Set(["3000", String(process.env.PORT || "3000")]);
+    const localPorts = new Set(["3000", "3001", String(process.env.PORT || "3000")]);
     if (!localPorts.has(upPort)) return false;
     if (upHost === "localhost" || upHost === "127.0.0.1") return true;
     const nets = os.networkInterfaces();
@@ -1453,15 +1457,22 @@ export async function broadcastPushNotification(options: {
 
 async function startServer() {
   const app = express();
-  const PORT = Number(process.env.PORT) || 3000;
+  const portArgIdx = process.argv.indexOf("--port");
+  const cliPort =
+    portArgIdx !== -1 && process.argv[portArgIdx + 1]
+      ? Number(process.argv[portArgIdx + 1])
+      : 0;
+  const PORT = cliPort || Number(process.env.PORT) || 3000;
 
-  // Seed fileDb from initial_snapshot.json if contracts are missing, empty, or only demo contracts
+  // Seed fileDb from initial_snapshot.json ONLY when explicitly requested
   try {
+    const shouldSeedSnapshot = process.env.SEED_FROM_FILEDB === "true";
     const existingContracts = fileDb.get("contracts") || [];
     const isOnlyDemoOrEmpty =
-      existingContracts.length <= 1 ||
-      (existingContracts.length <= 2 &&
-        existingContracts.every((c: any) => c?.id === "contract-1" || c?.id === "contract-2"));
+      shouldSeedSnapshot &&
+      (existingContracts.length <= 1 ||
+        (existingContracts.length <= 2 &&
+          existingContracts.every((c: any) => c?.id === "contract-1" || c?.id === "contract-2")));
     if (isOnlyDemoOrEmpty) {
       const snapPath = path.join(process.env.ALKARRAR_PUBLIC_DIR || path.join(process.cwd(), "public"), "initial_snapshot.json");
       if (fs.existsSync(snapPath)) {
@@ -1522,11 +1533,11 @@ async function startServer() {
       }
     }
 
-    if ((fileDb.get("cash_funds") || []).length === 0 && INITIAL_FUNDS.length > 0) {
+    if (shouldSeedSnapshot && (fileDb.get("cash_funds") || []).length === 0 && INITIAL_FUNDS.length > 0) {
       fileDb.setAll("cash_funds", INITIAL_FUNDS);
       fileDb.setAll("funds", INITIAL_FUNDS);
     }
-    if ((fileDb.get("employees") || []).length === 0 && INITIAL_EMPLOYEES.length > 0) {
+    if (shouldSeedSnapshot && (fileDb.get("employees") || []).length === 0 && INITIAL_EMPLOYEES.length > 0) {
       fileDb.setAll("employees", INITIAL_EMPLOYEES);
     }
   } catch (seedErr) {
@@ -1585,8 +1596,8 @@ async function startServer() {
       await initVapidKeys().catch((e) => console.warn("Vapid init notice:", e));
       await initPushSubscriptionsTable().catch((e) => console.warn("Push subs table notice:", e));
 
-      // If PostgreSQL tables are empty on a freshly connected database (e.g., app_database), seed from FileDB
-      if (isPgConfigured()) {
+      // Only seed FileDB data into PostgreSQL when explicitly requested via SEED_FROM_FILEDB=true
+      if (isPgConfigured() && process.env.SEED_FROM_FILEDB === "true") {
         try {
           const [salesCntRows, payCntRows] = await Promise.all([
             executePg(`SELECT COUNT(*) as count FROM sales`).catch(() => []),
@@ -1636,20 +1647,43 @@ async function startServer() {
     return pgSchemaInitInFlight;
   };
 
+  const getSafeDbConnectionMeta = () => {
+    let dbHost = (process.env.DB_HOST || "").trim();
+    let dbPort = Number(process.env.DB_PORT || 0);
+    let dbName = (process.env.DB_NAME || "").trim();
+    if ((!dbHost || !dbName) && process.env.DATABASE_URL) {
+      try {
+        const parsed = new URL(process.env.DATABASE_URL);
+        if (!dbHost) dbHost = parsed.hostname || "";
+        if (!dbPort && parsed.port) dbPort = Number(parsed.port);
+        if (!dbName) dbName = parsed.pathname.replace(/^\//, "");
+      } catch {}
+    }
+    return {
+      database: isPgConfigured() ? "postgresql" : (upstreamConnected ? "upstream-postgresql" : "filedb"),
+      pgConnected: isPgConfigured(),
+      dbHost: dbHost || "127.0.0.1",
+      dbPort: dbPort || 5432,
+      dbName: dbName || "app_test_db",
+      serverPort: PORT,
+      lastPgError: isPgConfigured() ? null : getLastPgError(),
+    };
+  };
+
   // Probe PostgreSQL availability before listening so routes know whether direct PG or FileDB/upstream is active
-  const pgOkAtStartup = await probePgConnection().catch(() => false);
+  const pgOkAtStartup = await probePgConnection(true).catch(() => false);
   if (!pgOkAtStartup) {
-    console.log("[DB] Direct PostgreSQL unreachable at startup; activating upstream bridge / FileDB mode.");
+    console.log(`[DB] Direct PostgreSQL unreachable at startup (${getLastPgError() || "unavailable"}); using FileDB mode on port ${PORT}.`);
     if (!hasPgEnvConfigured()) {
       syncFromUpstreamServer(true).catch(() => {});
     }
     setInterval(async () => {
       if (!isPgConfigured()) {
         if (hasPgEnvConfigured()) {
-          const recovered = await probePgConnection().catch(() => false);
+          const recovered = await probePgConnection(true).catch(() => false);
           if (recovered) {
             console.log("[DB] Direct PostgreSQL connection recovered!");
-            void ensurePgSchemaAndServices();
+            await ensurePgSchemaAndServices().catch(() => {});
             return;
           }
         }
@@ -1658,10 +1692,11 @@ async function startServer() {
       }
     }, 15000);
   } else {
-    void ensurePgSchemaAndServices();
+    await ensurePgSchemaAndServices().catch((err) => console.warn("Startup schema init notice:", err));
   }
 
-  console.log("SERVER DB CONFIG:", isPgConfigured() ? "PostgreSQL + FileDB" : "Upstream Bridge + Local FileDB Engine");
+  const dbMetaStartup = getSafeDbConnectionMeta();
+  console.log(`SERVER DB CONFIG: ${isPgConfigured() ? `PostgreSQL (${dbMetaStartup.dbName} @ ${dbMetaStartup.dbHost}:${dbMetaStartup.dbPort})` : "Local FileDB Engine"} | PORT=${PORT}`);
 
   // CORS middleware for Web, APK, Capacitor, and remote clients
   app.use((req, res, next) => {
@@ -2161,9 +2196,9 @@ async function startServer() {
     let upstreamDbType: string | null = null;
     try {
       if (!isPgConfigured() && hasPgEnvConfigured()) {
-        const recovered = await probePgConnection().catch(() => false);
+        const recovered = await probePgConnection(true).catch(() => false);
         if (recovered) {
-          void ensurePgSchemaAndServices();
+          await ensurePgSchemaAndServices().catch(() => {});
         }
       }
       if (isPgConfigured()) {
@@ -2189,12 +2224,18 @@ async function startServer() {
       }
     } catch (e) {}
 
+    const connMeta = getSafeDbConnectionMeta();
     res.json({
       status: "ok",
-      database: isPgConfigured() ? "postgresql" : (upstreamConnected ? "upstream-postgresql" : "filedb"),
+      database: connMeta.database,
       upstreamConnected,
       upstreamDatabase: upstreamDbType,
       pgConfigured: isPgConfigured(),
+      serverPort: connMeta.serverPort,
+      dbHost: connMeta.dbHost,
+      dbPort: connMeta.dbPort,
+      dbName: connMeta.dbName,
+      lastPgError: connMeta.lastPgError,
       upstreamOutboxPending: (fileDb.get<any>(UPSTREAM_OUTBOX_KEY) || []).length,
       persistent: true,
       syncVersion: globalSyncVersion,
@@ -7105,8 +7146,16 @@ async function startServer() {
   // --- Debug Tables & Schema Status API ---
   app.get("/api/debug/tables", async (req, res) => {
     try {
-      if (!isPgConfigured()) {
-        return res.json({ success: false, message: "PostgreSQL is not configured" });
+      const pgLive = await probePgConnection(true).catch(() => false);
+      if (!pgLive) {
+        return res.json({
+          success: false,
+          message: "PostgreSQL is not reachable",
+          connection: getSafeDbConnectionMeta(),
+        });
+      }
+      if (!pgSchemaInitialized) {
+        await ensurePgSchemaAndServices().catch(() => {});
       }
 
       const tablesToCheck = [
@@ -7235,8 +7284,11 @@ async function startServer() {
   // --- Reports & Summary Totals API ---
   app.get("/api/reports/totals", async (req, res) => {
     try {
-      const pgLive = await probePgConnection().catch(() => false);
+      const pgLive = await probePgConnection(true).catch(() => false);
       if (pgLive) {
+        if (!pgSchemaInitialized) {
+          await ensurePgSchemaAndServices().catch(() => {});
+        }
         await syncCustomersTableInPg().catch(() => {});
         const todayStr = new Date().toISOString().split('T')[0];
         const monthPrefix = todayStr.substring(0, 7);
@@ -7574,6 +7626,7 @@ async function startServer() {
         return res.json({
           success: true,
           database: "postgresql",
+          connection: getSafeDbConnectionMeta(),
           timestamp: new Date().toISOString(),
           contracts: {
             total: totalContracts,
@@ -7591,26 +7644,26 @@ async function startServer() {
           payments: {
             totalCount: totalPaymentsCount,
             totalAmount: totalPaymentsAmount,
-            todayAmount: paymentStats.today_payments_amount || 0,
-            monthAmount: paymentStats.month_payments_amount || 0,
+            todayAmount: Number(paymentStats.today_payments_amount || 0),
+            monthAmount: Number(paymentStats.month_payments_amount || 0),
           },
           funds: {
             count: totalFundsCount,
             totalBalance: totalFundsBalance,
-            transactionsCount: fundTxStats.total_fund_transactions || 0,
+            transactionsCount: Number(fundTxStats.total_fund_transactions || 0),
           },
           inventory: {
-            totalItems: Math.max(inventoryStats.total_inventory_items || 0, fdInventory.length),
-            totalQuantity: Math.max(inventoryStats.total_inventory_quantity || 0, fdInventory.reduce((s: number, i: any) => s + (Number(i.quantity) || 0), 0)),
-            totalValue: inventoryStats.total_inventory_value || 0,
+            totalItems: Math.max(Number(inventoryStats.total_inventory_items || 0), fdInventory.length),
+            totalQuantity: Math.max(Number(inventoryStats.total_inventory_quantity || 0), fdInventory.reduce((s: number, i: any) => s + (Number(i.quantity) || 0), 0)),
+            totalValue: Number(inventoryStats.total_inventory_value || 0),
           },
           employees: {
             total: totalEmployeesCount,
-            active: Math.max(employeesStats.active_employees || 0, totalEmployeesCount),
+            active: Math.max(Number(employeesStats.active_employees || 0), totalEmployeesCount),
           },
           reps: {
             total: totalRepsCount,
-            active: Math.max(repsStats.active_reps || 0, totalRepsCount),
+            active: Math.max(Number(repsStats.active_reps || 0), totalRepsCount),
           },
           customers: {
             total: totalCustomersCount,
@@ -7619,7 +7672,7 @@ async function startServer() {
             totalRemaining: pgTotalContracts > 0 ? Number(customersStats.total_remaining || 0) : totalRemainingBalance,
           },
           lists: {
-            count: Math.max(customerListsStats.total_lists || 0, new Set(fdContracts.map((c: any) => c.listId || c.listName).filter(Boolean)).size),
+            count: Math.max(Number(customerListsStats.total_lists || 0), new Set(fdContracts.map((c: any) => c.listId || c.listName).filter(Boolean)).size),
           },
           locations: {
             total: pgTotalContracts > 0
@@ -7628,7 +7681,7 @@ async function startServer() {
             customerLocations: pgTotalContracts > 0
               ? Number(locationsStats.unique_customers_with_locations || 0)
               : fdContracts.filter((c: any) => c.latitude != null && c.longitude != null && Number(c.latitude) !== 0 && Number(c.longitude) !== 0).length,
-            repLocations: locationsStats.rep_locations_count || 0,
+            repLocations: Number(locationsStats.rep_locations_count || 0),
           },
           diagnostics: {
             hasErrors: Object.keys(queryErrors).length > 0,
@@ -7641,6 +7694,8 @@ async function startServer() {
       const allContracts = fileDb.get("contracts") || [];
       const allPayments = fileDb.get("payments") || [];
       const allFunds = fileDb.get("cash_funds") || fileDb.get("funds") || [];
+      const allFundTx = fileDb.get("fund_transactions") || [];
+      const allCustomerLists = fileDb.get("customer_lists") || [];
       const allInventory = fileDb.get("inventory_items") || fileDb.get("inventory") || [];
       const allEmployees = fileDb.get("employees") || [];
       const allReps = fileDb.get("reps") || [];
@@ -7648,30 +7703,32 @@ async function startServer() {
       const todayStr = new Date().toISOString().split('T')[0];
       const monthPrefix = todayStr.substring(0, 7);
 
-      const totalSalesAmount = allContracts.reduce((sum: number, c: any) => sum + (Number(c.totalPrice) || 0), 0);
-      const totalPaidAmount = allContracts.reduce((sum: number, c: any) => sum + (Number(c.totalPaid) || 0), 0);
-      const totalRemainingBalance = allContracts.reduce((sum: number, c: any) => sum + (Number(c.remainingBalance) || 0), 0);
-      const totalAdvancePayment = allContracts.reduce((sum: number, c: any) => sum + (Number(c.advancePayment) || 0), 0);
+      const getPayAmt = (p: any) => Number(p?.amountPaid ?? p?.amount_paid ?? p?.amount) || 0;
+      const totalSalesAmount = allContracts.reduce((sum: number, c: any) => sum + (Number(c.totalPrice ?? c.total_price) || 0), 0);
+      const totalPaidAmount = allContracts.reduce((sum: number, c: any) => sum + (Number(c.totalPaid ?? c.total_paid) || 0), 0);
+      const totalRemainingBalance = allContracts.reduce((sum: number, c: any) => sum + (Number(c.remainingBalance ?? c.remaining_balance) || 0), 0);
+      const totalAdvancePayment = allContracts.reduce((sum: number, c: any) => sum + (Number(c.advancePayment ?? c.advance_payment) || 0), 0);
 
-      const totalPaymentsAmount = allPayments.reduce((sum: number, p: any) => sum + (Number(p.amount) || 0), 0);
+      const totalPaymentsAmount = allPayments.reduce((sum: number, p: any) => sum + getPayAmt(p), 0);
       const todayPaymentsAmount = allPayments
-        .filter((p: any) => (p.paymentDate || '').startsWith(todayStr))
-        .reduce((sum: number, p: any) => sum + (Number(p.amount) || 0), 0);
+        .filter((p: any) => (p.paymentDate || p.payment_date || '').startsWith(todayStr))
+        .reduce((sum: number, p: any) => sum + getPayAmt(p), 0);
       const monthPaymentsAmount = allPayments
-        .filter((p: any) => (p.paymentDate || '').startsWith(monthPrefix))
-        .reduce((sum: number, p: any) => sum + (Number(p.amount) || 0), 0);
+        .filter((p: any) => (p.paymentDate || p.payment_date || '').startsWith(monthPrefix))
+        .reduce((sum: number, p: any) => sum + getPayAmt(p), 0);
 
-      const totalFundsBalance = allFunds.reduce((sum: number, f: any) => sum + (Number(f.currentBalance) || 0), 0);
+      const totalFundsBalance = allFunds.reduce((sum: number, f: any) => sum + (Number(f?.balance ?? f?.currentBalance ?? f?.current_balance) || 0), 0);
       const totalInventoryQuantity = allInventory.reduce((sum: number, i: any) => sum + (Number(i.quantity) || 0), 0);
-      const totalInventoryValue = allInventory.reduce((sum: number, i: any) => sum + ((Number(i.quantity) || 0) * (Number(i.purchasePrice) || 0)), 0);
+      const totalInventoryValue = allInventory.reduce((sum: number, i: any) => sum + ((Number(i.quantity) || 0) * (Number(i.purchasePrice ?? i.purchase_price) || 0)), 0);
 
       res.json({
         success: true,
         database: "filedb",
+        connection: getSafeDbConnectionMeta(),
         timestamp: new Date().toISOString(),
         contracts: {
           total: allContracts.length,
-          active: allContracts.filter((c: any) => c.status === 'active').length,
+          active: allContracts.filter((c: any) => c.status === 'active' || !c.status).length,
           completed: allContracts.filter((c: any) => c.status === 'completed').length,
           totalSalesAmount,
           totalPaidAmount,
@@ -7687,6 +7744,7 @@ async function startServer() {
         funds: {
           count: allFunds.length,
           totalBalance: totalFundsBalance,
+          transactionsCount: allFundTx.length,
         },
         inventory: {
           totalItems: allInventory.length,
@@ -7699,13 +7757,16 @@ async function startServer() {
         },
         reps: {
           total: allReps.length,
-          active: allReps.filter((r: any) => r.status === 'active').length,
+          active: allReps.filter((r: any) => r?.role !== 'disabled').length,
         },
         customers: {
           total: new Set(allContracts.map((c: any) => normalizeEntityName(c?.customerName)).filter(Boolean)).size,
           registeredCount: (fileDb.get("customers") || []).length,
           totalPaid: totalPaidAmount,
           totalRemaining: totalRemainingBalance,
+        },
+        lists: {
+          count: allCustomerLists.length,
         },
         locations: {
           total: allContracts.filter((c: any) => c && c.latitude != null && c.longitude != null && !isNaN(Number(c.latitude)) && Number(c.latitude) !== 0).length,

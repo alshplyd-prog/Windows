@@ -7,8 +7,8 @@ interface DatabaseSchemaModalProps {
 }
 
 const SQL_SCHEMA_CONTENT = `-- =========================================================
--- كود تهيئة جميع جداول قاعدة بيانات Hostinger PostgreSQL
--- قم بنسخ هذا الكود وتشغيله في PostgreSQL أو أداة إدارة السيرفر (pgAdmin / phpPgAdmin / Terminal)
+-- كود تهيئة جميع جداول قاعدة بيانات PostgreSQL
+-- قم بنسخ هذا الكود وتشغيله في PostgreSQL أو أداة إدارة السيرفر (pgAdmin / psql / Terminal)
 -- =========================================================
 
 -- 1. جدول المبيعات (sales) - حل محل جدول العقود
@@ -204,8 +204,8 @@ export const DatabaseSchemaModal: React.FC<DatabaseSchemaModalProps> = ({ isOpen
               <Database className="w-6 h-6" />
             </div>
             <div>
-              <h2 className="text-xl font-bold text-slate-900 dark:text-white">تهيئـة جداول قاعدة البيانات (Hostinger PostgreSQL)</h2>
-              <p className="text-xs text-slate-500 dark:text-slate-400">انسخ هذا الكود وقم بتشغيله في سيرفر PostgreSQL في Hostinger</p>
+              <h2 className="text-xl font-bold text-slate-900 dark:text-white">تهيئـة جداول قاعدة البيانات (PostgreSQL)</h2>
+              <p className="text-xs text-slate-500 dark:text-slate-400">انسخ هذا الكود وقم بتشغيله في سيرفر PostgreSQL الخاص بك</p>
             </div>
           </div>
           <button
@@ -222,7 +222,7 @@ export const DatabaseSchemaModal: React.FC<DatabaseSchemaModalProps> = ({ isOpen
           <div>
             <strong>خطوات التهيئة السريعة:</strong>
             <ol className="list-decimal list-inside mt-1 space-y-1">
-              <li>انتقل إلى لوحة تحكم سيرفر <strong>Hostinger</strong> أو مشغل <strong>PostgreSQL</strong> الخاص بك.</li>
+              <li>انتقل إلى أداة إدارة <strong>pgAdmin</strong> أو مشغل <strong>PostgreSQL</strong> الخاص بك.</li>
               <li>افتح قسم <strong>SQL Editor</strong> وقم بإنشاء استعلام جديد (New Query).</li>
               <li>انسخ السكريبت أدناه ثم اضغط <strong>Run</strong> لتنشيط كافة الجداول الـ 11 وصلاحياتها مباشرة.</li>
             </ol>

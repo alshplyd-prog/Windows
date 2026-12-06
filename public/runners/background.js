@@ -5,9 +5,9 @@ addEventListener('syncOfflineQueue', async (resolve, reject, args) => {
   try {
     console.log('[BackgroundRunner] Woke up to check and sync offlineQueue...');
     
-    // 1. Read stored server config or use candidate servers (production VPS first)
+    // 1. Read stored server config or use local server port 3001
     let candidateServers = [
-      'http://72.62.158.128:3000'
+      'http://127.0.0.1:3001'
     ];
     if (typeof CapacitorKV !== 'undefined') {
       try {

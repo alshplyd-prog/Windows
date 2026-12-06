@@ -22,6 +22,47 @@ app.on('second-instance', () => {
   }
 });
 
+function parseEnvContent(content) {
+  const result = {};
+  if (!content) return result;
+  for (const rawLine of String(content).split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith('#')) continue;
+    const eqIdx = line.indexOf('=');
+    if (eqIdx === -1) continue;
+    const key = line.slice(0, eqIdx).trim();
+    let val = line.slice(eqIdx + 1).trim();
+    if ((val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'"))) {
+      val = val.slice(1, -1);
+    }
+    if (key) result[key] = val;
+  }
+  return result;
+}
+
+function loadElectronEnv(pathsInfo) {
+  const exeDir = process.execPath ? path.dirname(process.execPath) : '';
+  const candidateEnvFiles = [
+    path.join(process.resourcesPath || '', '.env'),
+    path.join(pathsInfo.unpackedBase || '', '.env'),
+    path.join(pathsInfo.appPath || '', '.env'),
+    path.join(process.cwd(), '.env'),
+    exeDir ? path.join(exeDir, '.env') : '',
+    path.join(pathsInfo.dataDir || '', '.env'),
+  ];
+  const merged = {};
+  for (const filePath of candidateEnvFiles) {
+    try {
+      if (filePath && fs.existsSync(filePath)) {
+        Object.assign(merged, parseEnvContent(fs.readFileSync(filePath, 'utf-8')));
+      }
+    } catch {
+      // ignore
+    }
+  }
+  return merged;
+}
+
 function checkPortAvailable(port) {
   return new Promise((resolve) => {
     const tester = net.createServer()
@@ -33,6 +74,28 @@ function checkPortAvailable(port) {
   });
 }
 
+function isAlkarrarServerRunning(port) {
+  return new Promise((resolve) => {
+    const req = http.get(`http://127.0.0.1:${port}/api/health`, (res) => {
+      let body = '';
+      res.on('data', (chunk) => { body += chunk; });
+      res.on('end', () => {
+        try {
+          const json = JSON.parse(body);
+          resolve(Boolean(res.statusCode === 200 && json && json.status === 'ok'));
+        } catch {
+          resolve(false);
+        }
+      });
+    });
+    req.on('error', () => resolve(false));
+    req.setTimeout(1200, () => {
+      req.destroy();
+      resolve(false);
+    });
+  });
+}
+
 function getEphemeralPort() {
   return new Promise((resolve, reject) => {
     const srv = net.createServer();
@@ -40,14 +103,17 @@ function getEphemeralPort() {
     srv.on('error', reject);
     srv.listen(0, '127.0.0.1', () => {
       const address = srv.address();
-      const port = typeof address === 'object' && address ? address.port : 3000;
+      const port = typeof address === 'object' && address ? address.port : 3001;
       srv.close(() => resolve(port));
     });
   });
 }
 
-async function choosePort() {
-  if (await checkPortAvailable(3000)) {
+async function choosePort(preferredPort = 3001) {
+  if (await checkPortAvailable(preferredPort)) {
+    return preferredPort;
+  }
+  if (preferredPort !== 3000 && await checkPortAvailable(3000)) {
     return 3000;
   }
   return await getEphemeralPort();
@@ -92,7 +158,7 @@ function resolveAppPaths() {
     fs.mkdirSync(dataDir, { recursive: true });
   }
 
-  return { isPackaged, distDir, publicDir, serverScript, iconPath, dataDir };
+  return { isPackaged, appPath, unpackedBase, distDir, publicDir, serverScript, iconPath, dataDir };
 }
 
 function waitForServer(port, timeoutMs = 25000) {
@@ -126,8 +192,9 @@ function waitForServer(port, timeoutMs = 25000) {
   });
 }
 
-function startLocalServer(pathsInfo, port) {
+function startLocalServer(pathsInfo, port, dotEnvVars = {}) {
   const env = {
+    ...dotEnvVars,
     ...process.env,
     ELECTRON_RUN_AS_NODE: '1',
     NODE_ENV: 'production',
@@ -165,12 +232,18 @@ function stopLocalServer() {
 
 async function createWindow() {
   const pathsInfo = resolveAppPaths();
-  const port = await choosePort();
+  const dotEnvVars = loadElectronEnv(pathsInfo);
+  const preferredPort = Number(dotEnvVars.PORT || process.env.PORT) || 3001;
 
-  startLocalServer(pathsInfo, port);
-  await waitForServer(port).catch((err) => {
-    console.error(err);
-  });
+  let port = preferredPort;
+  const alreadyRunning = await isAlkarrarServerRunning(preferredPort);
+  if (!alreadyRunning) {
+    port = await choosePort(preferredPort);
+    startLocalServer(pathsInfo, port, dotEnvVars);
+    await waitForServer(port).catch((err) => {
+      console.error(err);
+    });
+  }
 
   mainWindow = new BrowserWindow({
     width: 1366,

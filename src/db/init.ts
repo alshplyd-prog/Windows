@@ -12,17 +12,25 @@ export async function initializeDatabaseSchema() {
     const pool = createPool();
     if (!pool) return;
     const client = await pool.connect();
+    const runSafe = async (label: string, sql: string) => {
+      try {
+        await client.query(sql);
+      } catch (err: any) {
+        console.warn(`[DB Schema] Notice during ${label}:`, err?.message || err);
+      }
+    };
+
     try {
-      await client.query(`
-        -- 1. Drop conflicting views if any exist before creating or altering tables
-        DO $$ 
+      // 1. Drop conflicting views if any exist before creating or altering tables
+      await runSafe('drop conflicting views', `
+        DO $$
         DECLARE
           r RECORD;
         BEGIN
-          FOR r IN 
-            SELECT table_name 
-            FROM information_schema.tables 
-            WHERE table_schema = 'public' 
+          FOR r IN
+            SELECT table_name
+            FROM information_schema.tables
+            WHERE table_schema = 'public'
               AND table_name IN (
                 'sales', 'customers', 'funds', 'inventory', 'payments', 'reps',
                 'installment_contracts', 'payment_records', 'sales_representatives',
@@ -30,15 +38,20 @@ export async function initializeDatabaseSchema() {
               )
               AND table_type = 'VIEW'
           LOOP
-            EXECUTE 'DROP VIEW IF EXISTS ' || quote_ident(r.table_name) || ' CASCADE';
+            BEGIN
+              EXECUTE 'DROP VIEW IF EXISTS ' || quote_ident(r.table_name) || ' CASCADE';
+            EXCEPTION WHEN others THEN
+              NULL;
+            END;
           END LOOP;
         END $$;
+      `);
 
-        -- Migrate old contracts table into sales if contracts exists, then drop contracts
-        DO $$ 
+      // 2. Migrate old contracts table into sales if contracts exists as a BASE TABLE
+      await runSafe('migrate contracts to sales', `
+        DO $$
         BEGIN
           IF EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema = 'public' AND table_name = 'contracts' AND table_type = 'BASE TABLE') THEN
-            -- Create sales table if not exists first
             CREATE TABLE IF NOT EXISTS sales (
               id TEXT PRIMARY KEY,
               customer_id TEXT,
@@ -77,8 +90,10 @@ export async function initializeDatabaseSchema() {
         EXCEPTION WHEN others THEN
           NULL;
         END $$;
+      `);
 
-        -- 2. CREATE CORE UNIFIED TABLES IF NOT EXIST
+      // 3. CREATE CORE UNIFIED TABLES IF NOT EXIST (strictly isolated from ALTER/DROP VIEW)
+      await client.query(`
         CREATE TABLE IF NOT EXISTS inventory_items (
           id TEXT PRIMARY KEY,
           name TEXT NOT NULL,
@@ -100,11 +115,6 @@ export async function initializeDatabaseSchema() {
           data_base64 TEXT NOT NULL,
           created_at TIMESTAMPTZ DEFAULT NOW()
         );
-        ALTER TABLE IF EXISTS shared_pdfs DISABLE ROW LEVEL SECURITY;
-
-        INSERT INTO system_settings (key, value)
-        VALUES ('welcome_message', '{"title":"أهلاً بك في نظام مبيعات الأقساط","subtitle":"اختر القسم الذي تريد الدخول إليه:"}')
-        ON CONFLICT (key) DO NOTHING;
 
         CREATE TABLE IF NOT EXISTS deleted_records (
           record_id TEXT PRIMARY KEY,
@@ -112,18 +122,15 @@ export async function initializeDatabaseSchema() {
           deleted_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
         );
 
-
         CREATE TABLE IF NOT EXISTS customer_lists (
           id TEXT PRIMARY KEY,
           name TEXT NOT NULL,
           fund_id TEXT,
           description TEXT,
           color TEXT DEFAULT '#3b82f6',
+          order_index INTEGER DEFAULT 0,
           created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
         );
-        DO $$ BEGIN
-          ALTER TABLE customer_lists ALTER COLUMN fund_id DROP NOT NULL;
-        EXCEPTION WHEN others THEN NULL; END $$;
 
         CREATE TABLE IF NOT EXISTS cash_funds (
           id TEXT PRIMARY KEY,
@@ -136,10 +143,10 @@ export async function initializeDatabaseSchema() {
           total_collected DOUBLE PRECISION DEFAULT 0,
           notes TEXT,
           rep_names TEXT,
+          order_index INTEGER DEFAULT 0,
           created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
         );
 
-        -- جدول الزبائن (customers)
         CREATE TABLE IF NOT EXISTS customers (
           id TEXT PRIMARY KEY,
           name TEXT NOT NULL,
@@ -148,6 +155,8 @@ export async function initializeDatabaseSchema() {
           latitude DOUBLE PRECISION,
           longitude DOUBLE PRECISION,
           location_address TEXT,
+          location_updated_at TEXT,
+          location_cleared_at TEXT,
           list_id TEXT,
           list_name TEXT,
           notes TEXT,
@@ -155,10 +164,10 @@ export async function initializeDatabaseSchema() {
           total_paid DOUBLE PRECISION DEFAULT 0,
           remaining_balance DOUBLE PRECISION DEFAULT 0,
           status TEXT DEFAULT 'active',
-          created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+          created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+          updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
         );
 
-        -- جدول المبيعات (sales)
         CREATE TABLE IF NOT EXISTS sales (
           id TEXT PRIMARY KEY,
           record_number INTEGER,
@@ -171,6 +180,7 @@ export async function initializeDatabaseSchema() {
           longitude DOUBLE PRECISION,
           location_address TEXT,
           location_updated_at TEXT,
+          location_cleared_at TEXT,
           item_id TEXT,
           item_name TEXT NOT NULL,
           item_quantity INTEGER DEFAULT 1,
@@ -193,34 +203,6 @@ export async function initializeDatabaseSchema() {
           is_edited BOOLEAN DEFAULT FALSE
         );
 
-        -- Ensure location columns exist on sales and customers
-        ALTER TABLE sales ADD COLUMN IF NOT EXISTS latitude DOUBLE PRECISION;
-        ALTER TABLE sales ADD COLUMN IF NOT EXISTS longitude DOUBLE PRECISION;
-        ALTER TABLE sales ADD COLUMN IF NOT EXISTS location_address TEXT;
-        ALTER TABLE sales ADD COLUMN IF NOT EXISTS location_updated_at TEXT;
-        ALTER TABLE sales ADD COLUMN IF NOT EXISTS location_cleared_at TEXT;
-        ALTER TABLE customers ADD COLUMN IF NOT EXISTS latitude DOUBLE PRECISION;
-        ALTER TABLE customers ADD COLUMN IF NOT EXISTS longitude DOUBLE PRECISION;
-        ALTER TABLE customers ADD COLUMN IF NOT EXISTS location_address TEXT;
-        ALTER TABLE customers ADD COLUMN IF NOT EXISTS location_updated_at TEXT;
-        ALTER TABLE customers ADD COLUMN IF NOT EXISTS location_cleared_at TEXT;
-
-        ALTER TABLE sales ADD COLUMN IF NOT EXISTS record_number INTEGER;
-        CREATE INDEX IF NOT EXISTS idx_sales_record_number ON sales (record_number);
-
-        -- Create compatibility view contracts -> sales so that any legacy/external calls never fail
-        DROP VIEW IF EXISTS contracts CASCADE;
-        CREATE VIEW contracts AS 
-        SELECT 
-          id, record_number, customer_id, customer_name, customer_phone, customer_address,
-          latitude, longitude, location_address, location_updated_at, location_cleared_at,
-          item_id, item_name, item_quantity, purchase_price,
-          list_id, list_name, total_price, advance_payment,
-          remaining_balance, daily_installment, start_date, notes,
-          status, last_payment_date, total_paid, rep_name,
-          created_at, completed_at, updated_at, is_edited
-        FROM sales;
-
         CREATE TABLE IF NOT EXISTS payments (
           id TEXT PRIMARY KEY,
           contract_id TEXT NOT NULL,
@@ -231,6 +213,8 @@ export async function initializeDatabaseSchema() {
           rep_name TEXT,
           note TEXT,
           fund_id TEXT,
+          latitude DOUBLE PRECISION,
+          longitude DOUBLE PRECISION,
           updated_at TEXT,
           created_at TEXT,
           is_edited BOOLEAN DEFAULT FALSE
@@ -275,7 +259,6 @@ export async function initializeDatabaseSchema() {
           employee_name TEXT,
           created_at TEXT NOT NULL
         );
-        ALTER TABLE employee_transactions ADD COLUMN IF NOT EXISTS employee_name TEXT;
 
         CREATE TABLE IF NOT EXISTS reps (
           id TEXT PRIMARY KEY,
@@ -290,13 +273,6 @@ export async function initializeDatabaseSchema() {
           allowed_list_ids TEXT,
           avatar_url TEXT
         );
-
-        -- Ensure avatar_url column exists on reps table unconditionally
-        ALTER TABLE reps ADD COLUMN IF NOT EXISTS avatar_url TEXT;
-
-        -- Ensure order_index column exists on customer_lists and cash_funds
-        ALTER TABLE customer_lists ADD COLUMN IF NOT EXISTS order_index INTEGER DEFAULT 0;
-        ALTER TABLE cash_funds ADD COLUMN IF NOT EXISTS order_index INTEGER DEFAULT 0;
 
         CREATE TABLE IF NOT EXISTS appointments (
           id TEXT PRIMARY KEY,
@@ -355,27 +331,114 @@ export async function initializeDatabaseSchema() {
           is_online BOOLEAN DEFAULT TRUE,
           updated_at TEXT NOT NULL
         );
+      `);
 
-        ALTER TABLE rep_locations ADD COLUMN IF NOT EXISTS is_online BOOLEAN DEFAULT TRUE;
-        DROP TABLE IF EXISTS rep_location_logs;
+      await runSafe('welcome message seed', `
+        INSERT INTO system_settings (key, value)
+        VALUES ('welcome_message', '{"title":"أهلاً بك في نظام مبيعات الأقساط","subtitle":"اختر القسم الذي تريد الدخول إليه:"}')
+        ON CONFLICT (key) DO NOTHING;
+      `);
 
-        -- Ensure Row Level Security is disabled across all tables for direct sync
-        ALTER TABLE IF EXISTS sales DISABLE ROW LEVEL SECURITY;
-        ALTER TABLE IF EXISTS customers DISABLE ROW LEVEL SECURITY;
-        ALTER TABLE IF EXISTS payments DISABLE ROW LEVEL SECURITY;
-        ALTER TABLE IF EXISTS inventory_items DISABLE ROW LEVEL SECURITY;
-        ALTER TABLE IF EXISTS reps DISABLE ROW LEVEL SECURITY;
-        ALTER TABLE IF EXISTS cash_funds DISABLE ROW LEVEL SECURITY;
-        ALTER TABLE IF EXISTS customer_lists DISABLE ROW LEVEL SECURITY;
-        ALTER TABLE IF EXISTS fund_transactions DISABLE ROW LEVEL SECURITY;
-        ALTER TABLE IF EXISTS employees DISABLE ROW LEVEL SECURITY;
-        ALTER TABLE IF EXISTS employee_transactions DISABLE ROW LEVEL SECURITY;
-        ALTER TABLE IF EXISTS payment_conflicts DISABLE ROW LEVEL SECURITY;
-        ALTER TABLE IF EXISTS deleted_records DISABLE ROW LEVEL SECURITY;
-        ALTER TABLE IF EXISTS system_settings DISABLE ROW LEVEL SECURITY;
-        ALTER TABLE IF EXISTS rep_locations DISABLE ROW LEVEL SECURITY;
+      // 4. Safe column additions & constraints
+      await runSafe('alter columns', `
+        DO $$ BEGIN ALTER TABLE customer_lists ALTER COLUMN fund_id DROP NOT NULL; EXCEPTION WHEN others THEN NULL; END $$;
+        DO $$ BEGIN ALTER TABLE customer_lists ADD COLUMN IF NOT EXISTS order_index INTEGER DEFAULT 0; EXCEPTION WHEN others THEN NULL; END $$;
+        DO $$ BEGIN ALTER TABLE cash_funds ADD COLUMN IF NOT EXISTS order_index INTEGER DEFAULT 0; EXCEPTION WHEN others THEN NULL; END $$;
+        DO $$ BEGIN ALTER TABLE employee_transactions ADD COLUMN IF NOT EXISTS employee_name TEXT; EXCEPTION WHEN others THEN NULL; END $$;
+        DO $$ BEGIN ALTER TABLE reps ADD COLUMN IF NOT EXISTS avatar_url TEXT; EXCEPTION WHEN others THEN NULL; END $$;
+        DO $$ BEGIN ALTER TABLE rep_locations ADD COLUMN IF NOT EXISTS is_online BOOLEAN DEFAULT TRUE; EXCEPTION WHEN others THEN NULL; END $$;
+        DO $$ BEGIN DROP TABLE IF EXISTS rep_location_logs; EXCEPTION WHEN others THEN NULL; END $$;
 
-        -- Create High-Performance Indexes for Ultra-Fast Synchronization and Calculations
+        DO $$ BEGIN
+          ALTER TABLE sales ADD COLUMN IF NOT EXISTS customer_id TEXT;
+          ALTER TABLE sales ADD COLUMN IF NOT EXISTS customer_name TEXT;
+          ALTER TABLE sales ADD COLUMN IF NOT EXISTS customer_phone TEXT;
+          ALTER TABLE sales ADD COLUMN IF NOT EXISTS customer_address TEXT;
+          ALTER TABLE sales ADD COLUMN IF NOT EXISTS item_id TEXT;
+          ALTER TABLE sales ADD COLUMN IF NOT EXISTS item_name TEXT;
+          ALTER TABLE sales ADD COLUMN IF NOT EXISTS item_quantity INTEGER DEFAULT 1;
+          ALTER TABLE sales ADD COLUMN IF NOT EXISTS purchase_price DOUBLE PRECISION DEFAULT 0;
+          ALTER TABLE sales ADD COLUMN IF NOT EXISTS list_id TEXT;
+          ALTER TABLE sales ADD COLUMN IF NOT EXISTS list_name TEXT;
+          ALTER TABLE sales ADD COLUMN IF NOT EXISTS total_price DOUBLE PRECISION DEFAULT 0;
+          ALTER TABLE sales ADD COLUMN IF NOT EXISTS advance_payment DOUBLE PRECISION DEFAULT 0;
+          ALTER TABLE sales ADD COLUMN IF NOT EXISTS remaining_balance DOUBLE PRECISION DEFAULT 0;
+          ALTER TABLE sales ADD COLUMN IF NOT EXISTS daily_installment DOUBLE PRECISION DEFAULT 0;
+          ALTER TABLE sales ADD COLUMN IF NOT EXISTS start_date TEXT;
+          ALTER TABLE sales ADD COLUMN IF NOT EXISTS notes TEXT;
+          ALTER TABLE sales ADD COLUMN IF NOT EXISTS status TEXT DEFAULT 'active';
+          ALTER TABLE sales ADD COLUMN IF NOT EXISTS last_payment_date TEXT;
+          ALTER TABLE sales ADD COLUMN IF NOT EXISTS total_paid DOUBLE PRECISION DEFAULT 0;
+          ALTER TABLE sales ADD COLUMN IF NOT EXISTS rep_name TEXT;
+          ALTER TABLE sales ADD COLUMN IF NOT EXISTS created_at TEXT;
+          ALTER TABLE sales ADD COLUMN IF NOT EXISTS completed_at TEXT;
+          ALTER TABLE sales ADD COLUMN IF NOT EXISTS updated_at TEXT;
+          ALTER TABLE sales ADD COLUMN IF NOT EXISTS is_edited BOOLEAN DEFAULT FALSE;
+          ALTER TABLE sales ADD COLUMN IF NOT EXISTS record_number INTEGER;
+          ALTER TABLE sales ADD COLUMN IF NOT EXISTS latitude DOUBLE PRECISION;
+          ALTER TABLE sales ADD COLUMN IF NOT EXISTS longitude DOUBLE PRECISION;
+          ALTER TABLE sales ADD COLUMN IF NOT EXISTS location_address TEXT;
+          ALTER TABLE sales ADD COLUMN IF NOT EXISTS location_updated_at TEXT;
+          ALTER TABLE sales ADD COLUMN IF NOT EXISTS location_cleared_at TEXT;
+        EXCEPTION WHEN others THEN NULL; END $$;
+
+        DO $$ BEGIN
+          ALTER TABLE customers ADD COLUMN IF NOT EXISTS name TEXT;
+          ALTER TABLE customers ADD COLUMN IF NOT EXISTS phone TEXT;
+          ALTER TABLE customers ADD COLUMN IF NOT EXISTS address TEXT;
+          ALTER TABLE customers ADD COLUMN IF NOT EXISTS list_id TEXT;
+          ALTER TABLE customers ADD COLUMN IF NOT EXISTS list_name TEXT;
+          ALTER TABLE customers ADD COLUMN IF NOT EXISTS notes TEXT;
+          ALTER TABLE customers ADD COLUMN IF NOT EXISTS total_purchases DOUBLE PRECISION DEFAULT 0;
+          ALTER TABLE customers ADD COLUMN IF NOT EXISTS total_paid DOUBLE PRECISION DEFAULT 0;
+          ALTER TABLE customers ADD COLUMN IF NOT EXISTS remaining_balance DOUBLE PRECISION DEFAULT 0;
+          ALTER TABLE customers ADD COLUMN IF NOT EXISTS status TEXT DEFAULT 'active';
+          ALTER TABLE customers ADD COLUMN IF NOT EXISTS updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP;
+          ALTER TABLE customers ADD COLUMN IF NOT EXISTS latitude DOUBLE PRECISION;
+          ALTER TABLE customers ADD COLUMN IF NOT EXISTS longitude DOUBLE PRECISION;
+          ALTER TABLE customers ADD COLUMN IF NOT EXISTS location_address TEXT;
+          ALTER TABLE customers ADD COLUMN IF NOT EXISTS location_updated_at TEXT;
+          ALTER TABLE customers ADD COLUMN IF NOT EXISTS location_cleared_at TEXT;
+        EXCEPTION WHEN others THEN NULL; END $$;
+
+        DO $$ BEGIN
+          ALTER TABLE payments ADD COLUMN IF NOT EXISTS amount DOUBLE PRECISION DEFAULT 0;
+          ALTER TABLE payments ADD COLUMN IF NOT EXISTS amount_paid DOUBLE PRECISION DEFAULT 0;
+          ALTER TABLE payments ALTER COLUMN amount_paid DROP NOT NULL;
+          ALTER TABLE payments ALTER COLUMN amount DROP NOT NULL;
+          ALTER TABLE payments ALTER COLUMN amount_paid SET DEFAULT 0;
+          ALTER TABLE payments ALTER COLUMN amount SET DEFAULT 0;
+          ALTER TABLE payments ADD COLUMN IF NOT EXISTS created_at TEXT;
+          ALTER TABLE payments ADD COLUMN IF NOT EXISTS latitude DOUBLE PRECISION;
+          ALTER TABLE payments ADD COLUMN IF NOT EXISTS longitude DOUBLE PRECISION;
+        EXCEPTION WHEN others THEN NULL; END $$;
+      `);
+
+      // 5. Disable Row Level Security safely
+      await runSafe('disable RLS', `
+        DO $$
+        DECLARE
+          t TEXT;
+        BEGIN
+          FOREACH t IN ARRAY ARRAY[
+            'shared_pdfs', 'sales', 'customers', 'payments', 'inventory_items', 'reps',
+            'cash_funds', 'customer_lists', 'fund_transactions', 'employees',
+            'employee_transactions', 'payment_conflicts', 'deleted_records',
+            'system_settings', 'rep_locations'
+          ]
+          LOOP
+            BEGIN
+              EXECUTE 'ALTER TABLE IF EXISTS ' || quote_ident(t) || ' DISABLE ROW LEVEL SECURITY';
+            EXCEPTION WHEN others THEN
+              NULL;
+            END;
+          END LOOP;
+        END $$;
+      `);
+
+      // 6. High-Performance Indexes
+      await runSafe('create indexes', `
+        CREATE INDEX IF NOT EXISTS idx_sales_record_number ON sales (record_number);
         CREATE INDEX IF NOT EXISTS idx_payments_contract_id ON payments (contract_id);
         CREATE INDEX IF NOT EXISTS idx_payments_customer_name ON payments (customer_name);
         CREATE INDEX IF NOT EXISTS idx_payments_payment_date ON payments (payment_date);
@@ -383,10 +446,10 @@ export async function initializeDatabaseSchema() {
         CREATE INDEX IF NOT EXISTS idx_sales_list_id ON sales (list_id);
         CREATE INDEX IF NOT EXISTS idx_sales_status ON sales (status);
         CREATE INDEX IF NOT EXISTS idx_deleted_records_lookup ON deleted_records (record_id, table_name);
+      `);
 
-        -- 3. MIGRATE & DEDUPLICATE FROM OLD/REDUNDANT TABLES, THEN DROP OLD TABLES
-
-        -- A. sales_representatives -> reps (دمج المندوبين ومندوبين المبيعات وحذف الزائد)
+      // 7. Legacy table migrations (each isolated)
+      await runSafe('legacy migrations', `
         DO $$ BEGIN
           IF EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema='public' AND table_name='sales_representatives') THEN
             INSERT INTO reps (id, name, phone, code, role, can_edit, can_delete, can_move_customer, can_sell, allowed_list_ids)
@@ -401,7 +464,6 @@ export async function initializeDatabaseSchema() {
           END IF;
         EXCEPTION WHEN others THEN NULL; END $$;
 
-        -- B. inventory -> inventory_items (المخزن والجرد متكررات - حذف جدول الجرد الزائد)
         DO $$ BEGIN
           IF EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema='public' AND table_name='inventory') THEN
             INSERT INTO inventory_items (id, name, price, purchase_price, quantity, daily_installment, category, created_at)
@@ -415,7 +477,6 @@ export async function initializeDatabaseSchema() {
           END IF;
         EXCEPTION WHEN others THEN NULL; END $$;
 
-        -- C. payment_records -> payments (الدفعات وسجل الدفعات - حذف سجل الدفعات الزائد)
         DO $$ BEGIN
           IF EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema='public' AND table_name='payment_records') THEN
             INSERT INTO payments (id, contract_id, customer_name, amount, amount_paid, payment_date, rep_name, note, fund_id, created_at, updated_at, is_edited)
@@ -426,7 +487,6 @@ export async function initializeDatabaseSchema() {
           END IF;
         EXCEPTION WHEN others THEN NULL; END $$;
 
-        -- D. installment_contracts -> sales (المبيعات والأقساط)
         DO $$ BEGIN
           IF EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema='public' AND table_name='installment_contracts') THEN
             INSERT INTO sales (id, customer_name, customer_phone, customer_address, item_id, item_name, item_quantity, purchase_price, list_id, list_name, total_price, advance_payment, remaining_balance, daily_installment, start_date, notes, status, last_payment_date, total_paid, rep_name, created_at, completed_at, updated_at, is_edited)
@@ -437,7 +497,6 @@ export async function initializeDatabaseSchema() {
           END IF;
         EXCEPTION WHEN others THEN NULL; END $$;
 
-        -- E. funds -> cash_funds (دمج الصناديق في جدول الصندوق المالي الموحد وحذف الجدول الزائد مع إنشاء View للتوافق)
         DO $$ BEGIN
           IF EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema='public' AND table_name='funds' AND table_type='BASE TABLE') THEN
             INSERT INTO cash_funds (id, name, balance, description, created_at)
@@ -449,40 +508,39 @@ export async function initializeDatabaseSchema() {
               description = EXCLUDED.description;
             DROP TABLE funds CASCADE;
           END IF;
-          IF NOT EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema='public' AND table_name='funds') THEN
-            CREATE OR REPLACE VIEW funds AS SELECT * FROM cash_funds;
-          END IF;
+        EXCEPTION WHEN others THEN NULL; END $$;
+      `);
+
+      // 8. Compatibility views (wrapped safely so a conflicting object never aborts init)
+      await runSafe('compatibility views', `
+        DO $$ BEGIN
+          DROP VIEW IF EXISTS contracts CASCADE;
+          CREATE VIEW contracts AS
+          SELECT
+            id, record_number, customer_id, customer_name, customer_phone, customer_address,
+            latitude, longitude, location_address, location_updated_at, location_cleared_at,
+            item_id, item_name, item_quantity, purchase_price,
+            list_id, list_name, total_price, advance_payment,
+            remaining_balance, daily_installment, start_date, notes,
+            status, last_payment_date, total_paid, rep_name,
+            created_at, completed_at, updated_at, is_edited
+          FROM sales;
         EXCEPTION WHEN others THEN NULL; END $$;
 
-        -- 4. ENSURE ALL COLUMNS AND CONSTRAINTS ARE CONSISTENT FOR SALES & CUSTOMERS
-        ALTER TABLE sales ADD COLUMN IF NOT EXISTS customer_id TEXT;
-        ALTER TABLE sales ADD COLUMN IF NOT EXISTS customer_name TEXT;
-        ALTER TABLE sales ADD COLUMN IF NOT EXISTS customer_phone TEXT;
-        ALTER TABLE sales ADD COLUMN IF NOT EXISTS customer_address TEXT;
-        ALTER TABLE sales ADD COLUMN IF NOT EXISTS item_id TEXT;
-        ALTER TABLE sales ADD COLUMN IF NOT EXISTS item_name TEXT;
-        ALTER TABLE sales ADD COLUMN IF NOT EXISTS item_quantity INTEGER DEFAULT 1;
-        ALTER TABLE sales ADD COLUMN IF NOT EXISTS purchase_price DOUBLE PRECISION DEFAULT 0;
-        ALTER TABLE sales ADD COLUMN IF NOT EXISTS list_id TEXT;
-        ALTER TABLE sales ADD COLUMN IF NOT EXISTS list_name TEXT;
-        ALTER TABLE sales ADD COLUMN IF NOT EXISTS total_price DOUBLE PRECISION DEFAULT 0;
-        ALTER TABLE sales ADD COLUMN IF NOT EXISTS advance_payment DOUBLE PRECISION DEFAULT 0;
-        ALTER TABLE sales ADD COLUMN IF NOT EXISTS remaining_balance DOUBLE PRECISION DEFAULT 0;
-        ALTER TABLE sales ADD COLUMN IF NOT EXISTS daily_installment DOUBLE PRECISION DEFAULT 0;
-        ALTER TABLE sales ADD COLUMN IF NOT EXISTS start_date TEXT;
-        ALTER TABLE sales ADD COLUMN IF NOT EXISTS notes TEXT;
-        ALTER TABLE sales ADD COLUMN IF NOT EXISTS status TEXT DEFAULT 'active';
-        ALTER TABLE sales ADD COLUMN IF NOT EXISTS last_payment_date TEXT;
-        ALTER TABLE sales ADD COLUMN IF NOT EXISTS total_paid DOUBLE PRECISION DEFAULT 0;
-        ALTER TABLE sales ADD COLUMN IF NOT EXISTS rep_name TEXT;
-        ALTER TABLE sales ADD COLUMN IF NOT EXISTS created_at TEXT;
-        ALTER TABLE sales ADD COLUMN IF NOT EXISTS completed_at TEXT;
-        ALTER TABLE sales ADD COLUMN IF NOT EXISTS updated_at TEXT;
-        ALTER TABLE sales ADD COLUMN IF NOT EXISTS is_edited BOOLEAN DEFAULT FALSE;
-        ALTER TABLE sales ADD COLUMN IF NOT EXISTS record_number INTEGER;
-        CREATE INDEX IF NOT EXISTS idx_sales_record_number ON sales (record_number);
+        DO $$ BEGIN DROP VIEW IF EXISTS invoices CASCADE; CREATE VIEW invoices AS SELECT * FROM sales; EXCEPTION WHEN others THEN NULL; END $$;
+        DO $$ BEGIN DROP VIEW IF EXISTS cash_registers CASCADE; CREATE VIEW cash_registers AS SELECT * FROM cash_funds; EXCEPTION WHEN others THEN NULL; END $$;
+        DO $$ BEGIN DROP VIEW IF EXISTS representatives CASCADE; CREATE VIEW representatives AS SELECT * FROM reps; EXCEPTION WHEN others THEN NULL; END $$;
+        DO $$ BEGIN DROP VIEW IF EXISTS cash_operations CASCADE; CREATE VIEW cash_operations AS SELECT * FROM fund_transactions; EXCEPTION WHEN others THEN NULL; END $$;
+        DO $$ BEGIN DROP VIEW IF EXISTS funds CASCADE; CREATE VIEW funds AS SELECT * FROM cash_funds; EXCEPTION WHEN others THEN NULL; END $$;
+      `);
 
-        -- Ensure list-ordered sequential record_number for all sales records (List 1 -> 1..N1, List 2 -> N1+1.., etc.)
+      // 9. Payment amount normalization & sequential record numbers
+      await runSafe('normalize payments', `
+        UPDATE payments SET amount = COALESCE(amount, amount_paid, 0) WHERE amount IS NULL OR amount = 0;
+        UPDATE payments SET amount_paid = COALESCE(amount_paid, amount, 0) WHERE amount_paid IS NULL OR amount_paid = 0;
+      `);
+
+      await runSafe('resequence record_number', `
         WITH ordered_lists AS (
           SELECT
             id,
@@ -517,48 +575,10 @@ export async function initializeDatabaseSchema() {
         FROM ranked_sales rs
         WHERE s.id = rs.id
           AND s.record_number IS DISTINCT FROM rs.new_rn;
+      `);
 
-        -- Ensure compatibility views are clean and match latest table columns
-        DROP VIEW IF EXISTS invoices CASCADE;
-        CREATE VIEW invoices AS SELECT * FROM sales;
-
-        DROP VIEW IF EXISTS cash_registers CASCADE;
-        CREATE VIEW cash_registers AS SELECT * FROM cash_funds;
-
-        DROP VIEW IF EXISTS representatives CASCADE;
-        CREATE VIEW representatives AS SELECT * FROM reps;
-
-        DROP VIEW IF EXISTS cash_operations CASCADE;
-        CREATE VIEW cash_operations AS SELECT * FROM fund_transactions;
-
-        DROP VIEW IF EXISTS funds CASCADE;
-        CREATE VIEW funds AS SELECT * FROM cash_funds;
-
-        ALTER TABLE customers ADD COLUMN IF NOT EXISTS name TEXT;
-        ALTER TABLE customers ADD COLUMN IF NOT EXISTS phone TEXT;
-        ALTER TABLE customers ADD COLUMN IF NOT EXISTS address TEXT;
-        ALTER TABLE customers ADD COLUMN IF NOT EXISTS list_id TEXT;
-        ALTER TABLE customers ADD COLUMN IF NOT EXISTS list_name TEXT;
-        ALTER TABLE customers ADD COLUMN IF NOT EXISTS notes TEXT;
-        ALTER TABLE customers ADD COLUMN IF NOT EXISTS total_purchases DOUBLE PRECISION DEFAULT 0;
-        ALTER TABLE customers ADD COLUMN IF NOT EXISTS total_paid DOUBLE PRECISION DEFAULT 0;
-        ALTER TABLE customers ADD COLUMN IF NOT EXISTS remaining_balance DOUBLE PRECISION DEFAULT 0;
-        ALTER TABLE customers ADD COLUMN IF NOT EXISTS status TEXT DEFAULT 'active';
-        ALTER TABLE customers ADD COLUMN IF NOT EXISTS updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP;
-
-        ALTER TABLE payments ADD COLUMN IF NOT EXISTS amount DOUBLE PRECISION DEFAULT 0;
-        ALTER TABLE payments ADD COLUMN IF NOT EXISTS amount_paid DOUBLE PRECISION DEFAULT 0;
-        ALTER TABLE payments ALTER COLUMN amount_paid DROP NOT NULL;
-        ALTER TABLE payments ALTER COLUMN amount DROP NOT NULL;
-        ALTER TABLE payments ALTER COLUMN amount_paid SET DEFAULT 0;
-        ALTER TABLE payments ALTER COLUMN amount SET DEFAULT 0;
-        ALTER TABLE payments ADD COLUMN IF NOT EXISTS created_at TEXT;
-        ALTER TABLE payments ADD COLUMN IF NOT EXISTS latitude DOUBLE PRECISION;
-        ALTER TABLE payments ADD COLUMN IF NOT EXISTS longitude DOUBLE PRECISION;
-        UPDATE payments SET amount = COALESCE(amount, amount_paid, 0) WHERE amount IS NULL OR amount = 0;
-        UPDATE payments SET amount_paid = COALESCE(amount_paid, amount, 0) WHERE amount_paid IS NULL OR amount_paid = 0;
-
-        -- 5. FUNCTION AND TRIGGERS ON PAYMENTS & SALES
+      // 10. Functions and triggers on payments & sales
+      await runSafe('functions and triggers', `
         CREATE OR REPLACE FUNCTION recalc_contract_balance_on_payment_change()
         RETURNS TRIGGER AS $$
         DECLARE
@@ -580,9 +600,8 @@ export async function initializeDatabaseSchema() {
             v_cname_new := NEW.customer_name;
           END IF;
 
-          -- Update sales for all affected sales
           UPDATE sales c
-          SET 
+          SET
             total_paid = CASE
               WHEN EXISTS (SELECT 1 FROM payments p WHERE p.contract_id = c.id OR ((p.contract_id IS NULL OR p.contract_id = '') AND (TRIM(LOWER(p.customer_name)) = TRIM(LOWER(c.customer_name)) OR p.customer_name = c.customer_name)))
               THEN COALESCE((
@@ -609,7 +628,7 @@ export async function initializeDatabaseSchema() {
               ),
               c.last_payment_date
             ),
-            status = CASE 
+            status = CASE
               WHEN GREATEST(0, (COALESCE(c.total_price, 0) - COALESCE(c.advance_payment, 0)) - CASE
                 WHEN EXISTS (SELECT 1 FROM payments p WHERE p.contract_id = c.id OR ((p.contract_id IS NULL OR p.contract_id = '') AND (TRIM(LOWER(p.customer_name)) = TRIM(LOWER(c.customer_name)) OR p.customer_name = c.customer_name)))
                 THEN COALESCE((
@@ -651,7 +670,7 @@ export async function initializeDatabaseSchema() {
           END IF;
 
           NEW.remaining_balance := GREATEST(0, (COALESCE(NEW.total_price, 0) - COALESCE(NEW.advance_payment, 0)) - COALESCE(NEW.total_paid, 0));
-          
+
           IF v_last_d IS NOT NULL AND v_last_d != '' THEN
             NEW.last_payment_date := v_last_d;
           END IF;
@@ -671,12 +690,25 @@ export async function initializeDatabaseSchema() {
         BEFORE INSERT OR UPDATE OF total_price, advance_payment ON sales
         FOR EACH ROW EXECUTE FUNCTION recalc_contract_on_contract_change();
       `);
-      console.log('PostgreSQL Database schema initialized & verified (cleaned duplicate tables)!');
+      console.log('PostgreSQL Database schema initialized & verified!');
 
-      // Migrate existing local FileDB data into PostgreSQL only once on very first system initialization
+      // Ensure Admin account exists on a freshly initialized database so the user can log in immediately
+      const repCountRes = await client.query(`SELECT COUNT(*) AS cnt FROM reps`).catch(() => ({ rows: [{ cnt: 0 }] }));
+      if (Number(repCountRes?.rows?.[0]?.cnt || 0) === 0) {
+        await client.query(
+          `INSERT INTO reps (id, name, phone, code, role, can_edit, can_delete, can_move_customer, can_sell, allowed_list_ids)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+           ON CONFLICT (id) DO NOTHING`,
+          ['rep-1', 'ضياء المحاسب', '07801112233', '7351', 'admin', true, true, true, true, JSON.stringify(['all'])]
+        ).catch(() => {});
+      }
+
+      // Migrate existing local FileDB data into PostgreSQL ONLY when explicitly requested
       const initCheck = await client.query(`SELECT value FROM system_settings WHERE key = 'schema_init_completed' LIMIT 1`).catch(() => ({ rows: [] }));
       if (initCheck.rows.length === 0) {
-        await migrateFileDbToPostgres(client);
+        if (process.env.SEED_FROM_FILEDB === 'true') {
+          await migrateFileDbToPostgres(client);
+        }
         await client.query(`INSERT INTO system_settings (key, value) VALUES ('schema_init_completed', 'true') ON CONFLICT (key) DO NOTHING`).catch(() => {});
       }
 

@@ -4,19 +4,18 @@ import { Capacitor, CapacitorHttp } from '@capacitor/core';
  * Centralized API & Server Endpoint Resolver for Web and Android APK
  */
 
-export const HOSTINGER_DEFAULT_SERVER = 'http://72.62.158.128:3000';
+export const HOSTINGER_DEFAULT_SERVER = '';
 
-export const CANDIDATE_SERVERS: string[] = [
-  'http://72.62.158.128:3000',
-];
+export const CANDIDATE_SERVERS: string[] = [];
 
-const DEFAULT_REMOTE_SERVER = 'http://72.62.158.128:3000';
+const DEFAULT_REMOTE_SERVER = '';
 const SERVER_URL_STORAGE_KEY = 'alkarrar_backend_server_url';
 
 function isAiStudioTempOrDeadUrl(url: string): boolean {
   if (!url) return false;
   const lower = url.toLowerCase();
   return (
+    lower.includes('72.62.158.128') ||
     lower.includes('5x4c6bq6p4ul7njqnkzon5') ||
     lower.includes('asc5xuvnur4hlmpl5rfxpz') ||
     lower.includes('alkarar.baghdad.dev') ||
@@ -39,10 +38,9 @@ function isLocalhostUrl(url: string): boolean {
 export function getCustomServerUrl(): string {
   try {
     const custom = localStorage.getItem(SERVER_URL_STORAGE_KEY);
-    if (custom && (custom.startsWith('http://') || custom.startsWith('https://'))) {
+    if (custom) {
       const clean = custom.trim().replace(/\/+$/, '');
-      if (isAiStudioTempOrDeadUrl(clean) || clean !== HOSTINGER_DEFAULT_SERVER) {
-        // Auto-clear stale/manual overrides so the exact Hostinger link is always used automatically
+      if (isAiStudioTempOrDeadUrl(clean) || (!clean.startsWith('http://') && !clean.startsWith('https://'))) {
         localStorage.removeItem(SERVER_URL_STORAGE_KEY);
         return '';
       }
@@ -53,19 +51,27 @@ export function getCustomServerUrl(): string {
 }
 
 export function getHostingerServerUrl(): string {
-  // Always return the exact configured Hostinger server automatically
-  getCustomServerUrl();
-  return HOSTINGER_DEFAULT_SERVER;
+  const custom = getCustomServerUrl();
+  if (custom) return custom;
+  if (typeof window !== 'undefined' && window.location?.origin && window.location.origin.startsWith('http')) {
+    return window.location.origin.replace(/\/+$/, '');
+  }
+  return '';
 }
 
-export function setCustomServerUrl(_url: string) {
+export function setCustomServerUrl(url: string) {
   try {
-    localStorage.setItem(SERVER_URL_STORAGE_KEY, HOSTINGER_DEFAULT_SERVER);
+    const clean = (url || '').trim().replace(/\/+$/, '');
+    if (!clean || isAiStudioTempOrDeadUrl(clean)) {
+      localStorage.removeItem(SERVER_URL_STORAGE_KEY);
+      return;
+    }
+    localStorage.setItem(SERVER_URL_STORAGE_KEY, clean);
   } catch (e) {}
 }
 
-export function setHostingerServerUrl(_url: string) {
-  setCustomServerUrl(HOSTINGER_DEFAULT_SERVER);
+export function setHostingerServerUrl(url: string) {
+  setCustomServerUrl(url);
 }
 
 let activeWorkingServer = '';
@@ -94,7 +100,7 @@ export function isNativeOrApkEnvironment(): boolean {
     window.location.protocol === 'content:' ||
     !!(window as any).Capacitor?.isNativePlatform?.() ||
     (window as any).Capacitor?.getPlatform?.() === 'android' ||
-    (window.location.hostname === 'localhost' && window.location.port !== '3000' && window.location.port !== '5173') ||
+    (window.location.hostname === 'localhost' && !['3000', '3001', '5173'].includes(window.location.port)) ||
     (window.location.origin && window.location.origin.includes('localhost') && !window.location.port)
   );
 }
@@ -102,9 +108,12 @@ export function isNativeOrApkEnvironment(): boolean {
 export function getApiBaseUrl(): string {
   const isNative = isNativeOrApkEnvironment();
   let base = '';
-  if (!isNative && typeof window !== 'undefined' && window.location.origin &&
-      (window.location.origin.startsWith('http://') || window.location.origin.startsWith('https://')) &&
-      !isLocalhostUrl(window.location.origin)) {
+  if (
+    !isNative &&
+    typeof window !== 'undefined' &&
+    window.location.origin &&
+    (window.location.origin.startsWith('http://') || window.location.origin.startsWith('https://'))
+  ) {
     base = window.location.origin;
   } else {
     const custom = getCustomServerUrl();
@@ -120,17 +129,19 @@ export function getApiBaseUrl(): string {
 }
 
 export function getPublicShareBaseUrl(): string {
+  if (
+    typeof window !== 'undefined' &&
+    window.location.origin &&
+    (window.location.origin.startsWith('http://') || window.location.origin.startsWith('https://'))
+  ) {
+    return window.location.origin.replace(/\/+$/, '');
+  }
   const custom = getCustomServerUrl();
   if (custom && !isLocalhostUrl(custom)) {
     return custom.replace(/\/+$/, '');
   }
   if (activeWorkingServer && !isLocalhostUrl(activeWorkingServer)) {
     return activeWorkingServer.replace(/\/+$/, '');
-  }
-  if (typeof window !== 'undefined' && window.location.origin &&
-      (window.location.origin.startsWith('http://') || window.location.origin.startsWith('https://')) &&
-      !isLocalhostUrl(window.location.origin)) {
-    return window.location.origin.replace(/\/+$/, '');
   }
   return DEFAULT_REMOTE_SERVER;
 }
@@ -428,22 +439,35 @@ export async function universalApiFetch(
   return fetchWithFallback(endpoint, options, 12000);
 }
 
-export async function checkServerHealth(url?: string): Promise<{ ok: boolean; status?: string; database?: string; latencyMs: number; error?: string }> {
+export async function checkServerHealth(url?: string): Promise<{
+  ok: boolean;
+  status?: string;
+  database?: string;
+  pgConfigured?: boolean;
+  dbName?: string;
+  dbHost?: string;
+  dbPort?: number;
+  serverPort?: number;
+  lastPgError?: string | null;
+  latencyMs: number;
+  error?: string;
+}> {
   const start = Date.now();
   const isNative = isNativeOrApkEnvironment();
   const baseUrl = url ? url.trim().replace(/\/+$/, '') : getApiBaseUrl();
 
-  // In HTTPS web browser mode, checking an http:// VPS URL directly triggers Mixed Content blocking;
-  // proxy the check through the current backend's /api/upstream/test endpoint instead.
+  // In HTTPS web browser mode checking a different http:// URL, proxy via /api/upstream/test
+  const currentOrigin = typeof window !== 'undefined' ? window.location.origin.replace(/\/+$/, '') : '';
+  const isDifferentHttpOrigin = Boolean(baseUrl && currentOrigin && baseUrl !== currentOrigin && baseUrl.startsWith('http://'));
   const isHttpsPageTestingHttpTarget =
     !isNative &&
     typeof window !== 'undefined' &&
     window.location?.protocol === 'https:' &&
-    baseUrl.startsWith('http://');
+    isDifferentHttpOrigin;
 
   const targetUrl = isHttpsPageTestingHttpTarget
     ? `/api/upstream/test?url=${encodeURIComponent(baseUrl)}`
-    : (baseUrl ? `${baseUrl}/api/health` : '/api/health');
+    : (baseUrl && baseUrl !== currentOrigin ? `${baseUrl}/api/health` : '/api/health');
 
   try {
     let res: Response | null = null;
@@ -489,19 +513,17 @@ export async function checkServerHealth(url?: string): Promise<{ ok: boolean; st
           error: data.error || 'تعذر الاتصال بالسيرفر',
         };
       }
-      if (!isNative && !url && data.database === 'filedb' && data.upstreamConnected === false && data.pgConfigured === false) {
-        return {
-          ok: false,
-          status: 'local-only',
-          database: 'filedb',
-          latencyMs,
-          error: 'الموقع يعمل حالياً بالذاكرة المحلية فقط لأن السيرفر الرئيسي غير متصل',
-        };
-      }
+      const pgConfigured = Boolean(data.pgConfigured);
       return {
         ok: true,
-        status: data.status || 'ok',
-        database: data.database || 'postgresql',
+        status: !pgConfigured && data.database === 'filedb' ? 'local-only' : (data.status || 'ok'),
+        database: data.database || (pgConfigured ? 'postgresql' : 'filedb'),
+        pgConfigured,
+        dbName: data.dbName,
+        dbHost: data.dbHost,
+        dbPort: data.dbPort,
+        serverPort: data.serverPort,
+        lastPgError: data.lastPgError || null,
         latencyMs: data.latencyMs || latencyMs,
       };
     } else {

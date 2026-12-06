@@ -4,9 +4,20 @@ import { fileDb } from './fileDb.ts';
 let pgReachable: boolean | null = null;
 let lastPgFailureAt = 0;
 let lastFailureCooldownMs = 60_000;
+let lastPgError: string | null = null;
 let activeProbePromise: Promise<boolean> | null = null;
 const PG_RETRY_COOLDOWN_MS = 60_000;
 const PG_AUTH_RETRY_COOLDOWN_MS = 30 * 60_000;
+
+function sanitizePgError(err: any): string {
+  const code = String(err?.code || '').trim();
+  const msg = String(err?.message || err || '').replace(/postgres(?:ql)?:\/\/[^@\s]+@/gi, 'postgresql://***@').trim();
+  return code && msg && !msg.startsWith(code) ? `${code}: ${msg}` : (msg || code || 'Connection error');
+}
+
+export function getLastPgError(): string | null {
+  return pgReachable === true ? null : lastPgError;
+}
 
 function isAuthOrAclError(err: any): boolean {
   const msg = String(err?.message || err || '').toLowerCase();
@@ -70,8 +81,8 @@ export const isPgConfigured = (): boolean => {
   return pgReachable === true;
 };
 
-export async function probePgConnection(): Promise<boolean> {
-  if (pgReachable === false && Date.now() - lastPgFailureAt < lastFailureCooldownMs) {
+export async function probePgConnection(forceRetry = false): Promise<boolean> {
+  if (!forceRetry && pgReachable === false && Date.now() - lastPgFailureAt < lastFailureCooldownMs) {
     return false;
   }
   if (activeProbePromise) return activeProbePromise;
@@ -81,13 +92,15 @@ export async function probePgConnection(): Promise<boolean> {
       const currentPool = createPool(false);
       if (!currentPool) {
         pgReachable = false;
+        lastPgError = 'PostgreSQL env not configured';
         return false;
       }
       await Promise.race([
         currentPool.query('SELECT 1'),
-        new Promise((_, reject) => setTimeout(() => reject(new Error('PG probe timeout')), 2500)),
+        new Promise((_, reject) => setTimeout(() => reject(new Error('PG probe timeout')), 3500)),
       ]);
       pgReachable = true;
+      lastPgError = null;
       return true;
     } catch (err: any) {
       resetPool();
@@ -97,13 +110,18 @@ export async function probePgConnection(): Promise<boolean> {
         if (localPool) {
           await Promise.race([
             localPool.query('SELECT 1'),
-            new Promise((_, reject) => setTimeout(() => reject(new Error('PG local probe timeout')), 1500)),
+            new Promise((_, reject) => setTimeout(() => reject(new Error('PG local probe timeout')), 2000)),
           ]);
           pgReachable = true;
+          lastPgError = null;
           return true;
         }
-      } catch (_localErr) {
+      } catch (localErr: any) {
         resetPool();
+        lastPgError = sanitizePgError(localErr || err);
+      }
+      if (!lastPgError) {
+        lastPgError = sanitizePgError(err);
       }
       pgReachable = false;
       lastPgFailureAt = Date.now();

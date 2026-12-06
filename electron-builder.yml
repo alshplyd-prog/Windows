@@ -16,6 +16,10 @@ extraResources:
     filter:
       - '**/*'
       - '!**/*.map'
+  - from: .
+    to: .
+    filter:
+      - .env
 win:
   target:
     - target: portable

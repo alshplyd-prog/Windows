@@ -5,15 +5,11 @@
 
 import { getApiBaseUrl, HOSTINGER_DEFAULT_SERVER, isNativeOrApkEnvironment, fetchWithFallback } from '../lib/apiConfig';
 
-/**
- * Production VPS backend URL for mobile APK and external environments
- */
-export const CLOUD_API_URL = `${HOSTINGER_DEFAULT_SERVER}/api`;
+export const CLOUD_API_URL = '/api';
 
 /**
  * Dynamic API Base URL resolver:
- * - Directs all mobile / APK requests directly to HOSTINGER_DEFAULT_SERVER/api
- * - In web browser, uses relative `/api` or active origin
+ * - Uses active server origin /api or relative `/api`
  */
 export function getActiveApiUrl(): string {
   if (typeof window !== 'undefined') {

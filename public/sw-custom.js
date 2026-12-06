@@ -1,5 +1,5 @@
 // Service Worker with Automatic Background Data Sync & Upload for PostgreSQL backend
-const CACHE_NAME = 'alkarrar-pwa-cache-v7';
+const CACHE_NAME = 'alkarrar-pwa-cache-v8';
 const SYNC_TAG = 'postgres-background-sync';
 const SYNC_TAG_FALLBACK = 'alkarrar-background-sync';
 const DB_NAME = 'alkarrar_sync_db';
@@ -169,11 +169,11 @@ async function getCandidateServerOrigins() {
     }
   } catch (e) {}
 
-  // Unified production VPS origin first; only add local dev origins when not in APK WebView
   const defaults = isCapacitorWebViewOrigin
-    ? ['http://72.62.158.128:3000']
+    ? []
     : [
-        'http://72.62.158.128:3000',
+        'http://127.0.0.1:3001',
+        'http://localhost:3001',
         'http://localhost:3000',
         'http://127.0.0.1:3000',
       ];

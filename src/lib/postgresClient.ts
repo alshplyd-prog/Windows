@@ -1,16 +1,7 @@
 // PostgreSQL client wrapper (With bulletproof offline cache & persistence for APK)
 import { addToPendingQueue, removeFromPendingQueue, flushPendingQueue, getPendingQueueSync, onSyncSuccess, clearPendingQueue, clearPendingActionsByFilter, scheduleIdleVerification, isUserActivelyTypingOrInputFocused, isImeComposingActive } from './offlineQueue';
 import { getFullApiUrl, fetchWithFallback } from './apiConfig';
-import {
-  DEFAULT_REPS,
-  INITIAL_FUNDS,
-  INITIAL_CUSTOMER_LISTS,
-  INITIAL_INVENTORY,
-  INITIAL_EMPLOYEES,
-  INITIAL_CONTRACTS,
-  INITIAL_PAYMENTS,
-  INITIAL_APPOINTMENTS,
-} from '../data/initialContracts';
+import { DEFAULT_REPS } from '../data/initialContracts';
 import { AppointmentRecord } from '../types';
 import { normalizeEntityName } from './nameHelpers';
 import { assignListOrderedRecordNumbers } from './recordNumbers';
@@ -239,6 +230,32 @@ try {
         }
       }
       localStorage.setItem(DEMO_FIX_KEY, 'true');
+    }
+
+    const NEW_DB_RESET_KEY = 'alkarrar_new_db_app_test_db_v2';
+    if (!localStorage.getItem(NEW_DB_RESET_KEY)) {
+      const savedUrl = (localStorage.getItem('alkarrar_backend_server_url') || '').toLowerCase();
+      if (
+        savedUrl.includes('72.62.158.128') ||
+        savedUrl.includes('ais-dev-') ||
+        savedUrl.includes('ais-pre-')
+      ) {
+        localStorage.removeItem('alkarrar_backend_server_url');
+      }
+      const pendingRaw = localStorage.getItem('alkarrar_offline_pending_queue') || localStorage.getItem('sami_pending_queue');
+      const pendingArr = pendingRaw ? JSON.parse(pendingRaw) : [];
+      const hasPendingWrites = Array.isArray(pendingArr) && pendingArr.some((a: any) => a && a.status !== 'synced');
+      if (!hasPendingWrites) {
+        const keysToClear: string[] = [];
+        for (let i = 0; i < localStorage.length; i++) {
+          const k = localStorage.key(i);
+          if (k && (k.startsWith('sami_cache_') || k.startsWith('alkarrar_cache_') || k === 'sami_last_sync_version')) {
+            keysToClear.push(k);
+          }
+        }
+        keysToClear.forEach((k) => localStorage.removeItem(k));
+      }
+      localStorage.setItem(NEW_DB_RESET_KEY, 'true');
     }
   }
 } catch (e) {}
@@ -1053,22 +1070,15 @@ export function getLocalCache<T>(tableName: string): T[] {
     }
   } catch (e) {}
 
-  // Auto-seed initial metadata fallback if cache is empty (never inject 2 demo contracts into production cache)
-  let fallback: any[] = [];
-  if (tableName === 'reps') fallback = DEFAULT_REPS;
-  else if (tableName === 'funds') fallback = INITIAL_FUNDS;
-  else if (tableName === 'customer_lists') fallback = INITIAL_CUSTOMER_LISTS;
-  else if (tableName === 'contracts') fallback = [];
-  else if (tableName === 'payments') fallback = INITIAL_PAYMENTS;
-  else if (tableName === 'inventory') fallback = INITIAL_INVENTORY;
-  else if (tableName === 'employees') fallback = INITIAL_EMPLOYEES;
-  else if (tableName === 'appointments') fallback = [];
-
-  if (fallback.length > 0) {
-    try {
-      localStorage.setItem(`sami_cache_${tableName}`, JSON.stringify(fallback));
-    } catch (e) {}
-    return fallback as T[];
+  // Auto-seed ONLY the Admin login profile when reps cache is empty; keep all business tables clean
+  if (tableName === 'reps') {
+    const adminOnly = DEFAULT_REPS.filter((r) => r.role === 'admin' || r.id === 'rep-1');
+    if (adminOnly.length > 0) {
+      try {
+        localStorage.setItem(`sami_cache_${tableName}`, JSON.stringify(adminOnly));
+      } catch (e) {}
+      return adminOnly as unknown as T[];
+    }
   }
 
   return [];
@@ -1225,47 +1235,6 @@ export async function loadSnapshotFromIndexedDbIfAvailable(): Promise<boolean> {
       return true;
     }
 
-    // Fallback: If IndexedDB snapshot was empty or only had demo contracts,
-    // load bundled initial snapshot so real contracts/customers are immediately available!
-    try {
-      const snapRes = await fetch('/initial_snapshot.json').catch(() => null);
-      if (snapRes && snapRes.ok) {
-        const bundled = await snapRes.json().catch(() => null);
-        if (bundled && typeof bundled === 'object') {
-          const curContracts = getLocalCache<any>('contracts');
-          const isDemoOrEmpty =
-            curContracts.length === 0 ||
-            (curContracts.length <= 2 &&
-              curContracts.every((c: any) => c?.id === 'contract-1' || c?.id === 'contract-2'));
-          if (Array.isArray(bundled.payments) && bundled.payments.length > 0 && getLocalCache('payments').length === 0) {
-            setLocalCache('payments', bundled.payments);
-          }
-          if (Array.isArray(bundled.contracts) && bundled.contracts.length > 0 && isDemoOrEmpty) {
-            setLocalCache('contracts', bundled.contracts);
-          }
-          if (Array.isArray(bundled.appointments) && bundled.appointments.length > 0 && getLocalCache('appointments').length <= 2) {
-            setLocalCache('appointments', bundled.appointments);
-          }
-          if (Array.isArray(bundled.customerLists) && bundled.customerLists.length > 0) {
-            setLocalCache('customer_lists', bundled.customerLists);
-          }
-          if (Array.isArray(bundled.funds) && bundled.funds.length > 0 && getLocalCache('funds').length === 0) {
-            setLocalCache('funds', bundled.funds);
-          }
-          if (Array.isArray(bundled.reps) && bundled.reps.length > 0) {
-            setLocalCache('reps', bundled.reps);
-          }
-          if (Array.isArray(bundled.inventory) && bundled.inventory.length > 0) {
-            setLocalCache('inventory', bundled.inventory);
-          }
-          if (Array.isArray(bundled.employees) && bundled.employees.length > 0 && getLocalCache('employees').length === 0) {
-            setLocalCache('employees', bundled.employees);
-          }
-          notifySubscribersRefresh();
-          return true;
-        }
-      }
-    } catch (bErr) {}
   } catch (e) {}
   return false;
 }
@@ -2736,22 +2705,16 @@ function createSubscriber<T extends { id?: string }>(tableName: string, apiEndpo
       const cached = getLocalCache<T>(tableName);
       if (cached.length > 0) {
         emitIfChanged(cached);
-      } else {
-        let initialFallback: any[] = [];
-        if (tableName === 'reps') initialFallback = DEFAULT_REPS;
-        else if (tableName === 'funds') initialFallback = INITIAL_FUNDS;
-        else if (tableName === 'customer_lists') initialFallback = INITIAL_CUSTOMER_LISTS;
-        else if (tableName === 'contracts') initialFallback = [];
-        else if (tableName === 'payments') initialFallback = INITIAL_PAYMENTS;
-        else if (tableName === 'inventory') initialFallback = INITIAL_INVENTORY;
-        else if (tableName === 'employees') initialFallback = INITIAL_EMPLOYEES;
-        else if (tableName === 'appointments') initialFallback = [];
-        if (initialFallback.length > 0) {
-          setLocalCache(tableName, initialFallback as T[]);
-          emitIfChanged(initialFallback as T[]);
+      } else if (tableName === 'reps') {
+        const adminOnly = DEFAULT_REPS.filter((r) => r.role === 'admin' || r.id === 'rep-1');
+        if (adminOnly.length > 0) {
+          setLocalCache(tableName, adminOnly as unknown as T[]);
+          emitIfChanged(adminOnly as unknown as T[]);
         } else {
           emitIfChanged([]);
         }
+      } else {
+        emitIfChanged([]);
       }
     } catch (e) {
       emitIfChanged([]);
@@ -4846,21 +4809,6 @@ export const fetchAppointmentsFromPostgres = async (): Promise<AppointmentRecord
     }
   } catch (err) {
     console.warn('[fetchAppointmentsFromPostgres] Using local cache:', err);
-  }
-
-  // If local cache is still empty, load from bundled initial snapshot (first-time APK launch)
-  if (!local || local.length === 0) {
-    try {
-      const snapRes = await fetch('/initial_snapshot.json').catch(() => null);
-      if (snapRes && snapRes.ok) {
-        const snap = await snapRes.json().catch(() => null);
-        if (snap && Array.isArray(snap.appointments) && snap.appointments.length > 0) {
-          setLocalCache('appointments', snap.appointments);
-          mirrorLocalSnapshotToIndexedDb(false);
-          return snap.appointments;
-        }
-      }
-    } catch (e) {}
   }
 
   return local;
