@@ -4279,7 +4279,8 @@ export default function App() {
     >
       {/* Desktop/Tablet Right-Side Sidebar starting at top-0 (محاذية للأعلى مقابل الشريط العلوي ولا تنغلق عند فتح الصناديق) */}
       <aside
-        className={`print:hidden hidden md:flex md:flex-col shrink-0 bg-slate-900 text-slate-100 border-l border-slate-800 shadow-lg sticky top-0 h-screen overflow-y-auto overflow-x-hidden select-none z-[70] transition-all duration-200 ${
+        style={{ backgroundColor: '#23545b' }}
+        className={`print:hidden hidden md:flex md:flex-col shrink-0 text-slate-100 border-l border-[#1b4348] shadow-lg sticky top-0 h-screen overflow-y-auto overflow-x-hidden select-none z-[70] transition-all duration-200 ${
           isSidebarCollapsed ? 'w-16' : 'w-[14.5rem]'
         }`}
       >
